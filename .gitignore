@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Runtime state
+best_score.json
+
+# Verification trail (local by default)
+evidence/
+decisions.tsv
+.audit/
+
+# Scratch / worktrees
+scratch/
+.worktrees/
+
+# local tool config
+.opencode/

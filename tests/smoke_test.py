@@ -1,0 +1,300 @@
+"""Headless smoke tests for the retro Flappy Bird clone.
+
+Drives the real :class:`flappy.game.Game` with the SDL dummy video/audio
+drivers and exercises the core mechanics: physics, scoring, death,
+restart flow, best-score persistence, pause/mute, and a 60-second
+bot-played run to shake out rare crashes.
+
+Run with:
+
+    python tests/smoke_test.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import pygame  # noqa: E402
+
+from flappy import art  # noqa: E402
+from flappy import constants as C  # noqa: E402
+from flappy.entities import PipePair  # noqa: E402
+from flappy.game import Game, State  # noqa: E402
+
+FAILURES: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    status = "PASS" if cond else "FAIL"
+    print(f"  [{status}] {name}" + (f" - {detail}" if detail and not cond else ""))
+    if not cond:
+        FAILURES.append(name)
+
+
+def make_game() -> Game:
+    """Create a game with best-score persistence pointed at a temp file."""
+    tmp = Path(tempfile.mkdtemp(prefix="flappy_test_"))
+    C.BEST_SCORE_FILE = tmp / "best_score.json"
+    return Game()
+
+
+def start_playing(g: Game) -> None:
+    g.action()            # MENU -> READY
+    g.action()            # READY -> PLAYING
+
+
+def test_bird_physics(g: Game) -> None:
+    print("bird physics")
+    g.bird.vy = 0.0  # isolate gravity from the flap impulse of the transition
+    y0 = g.bird.y
+    g.update(1 / 120)
+    check("gravity pulls bird down", g.bird.y > y0)
+    g.bird.flap()
+    check("flap sets upward velocity", g.bird.vy < 0)
+    y1 = g.bird.y
+    for _ in range(30):
+        g.update(1 / 120)
+    check("flap lifts the bird", g.bird.y < y1)
+
+
+def test_scoring(g: Game) -> None:
+    print("scoring")
+    # Place a pair just *behind* the bird, centred on its altitude, so the
+    # bird is inside the gap (no collision) and the pipe counts as passed.
+    pair = PipePair(C.BIRD_X - 1.0, g.bird.y)
+    g.pipes.pairs.append(pair)
+    g.update(1 / 120)
+    check("passing a pipe scores a point", g.score == 1, f"score={g.score}")
+    g.update(1 / 120)
+    check("a pipe only scores once", g.score == 1, f"score={g.score}")
+
+
+def test_death_and_restart() -> None:
+    print("death / game over / restart")
+    g = make_game()
+    start_playing(g)
+    g.score = 7
+    # Force a collision with the bottom pipe of a freshly placed pair.
+    pair = PipePair(C.BIRD_X + 8.0, g.bird.y - 220.0)
+    g.pipes.pairs.append(pair)
+    g.update(1 / 120)
+    check("pipe collision kills the bird", g.state is State.DYING,
+          f"state={g.state}")
+    for _ in range(240):  # 2 simulated seconds
+        g.update(1 / 120)
+    check("death leads to game over", g.state is State.GAME_OVER,
+          f"state={g.state}")
+    check("best score updated", g.best == 7, f"best={g.best}")
+    import json
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("best score persisted", saved.get("best") == 7, f"file={saved}")
+
+    g.action()  # GAME_OVER -> READY
+    check("restart goes to get-ready", g.state is State.READY)
+    check("score reset on restart", g.score == 0)
+    check("bird reset on restart", g.bird.vy == 0.0)
+    check("best kept across restart", g.best == 7)
+    g.action()  # READY -> PLAYING
+    check("restart resumes play", g.state is State.PLAYING)
+
+    # Ground death path (give the bird a downward velocity first, because
+    # the READY->PLAYING transition applied an upward flap impulse).
+    g.bird.vy = 300.0
+    g.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g.update(1 / 120)
+    check("ground collision kills the bird", g.state is State.DYING,
+          f"state={g.state}")
+
+
+def test_pause_and_mute(g: Game) -> None:
+    print("pause / mute")
+    start_playing(g)
+    g._handle_key(pygame.K_p)
+    check("P pauses", g.paused)
+    y = g.bird.y
+    g.update(1 / 120)
+    check("simulation frozen while paused", g.bird.y == y)
+    g._handle_key(pygame.K_p)
+    check("P resumes", not g.paused)
+    muted = g.audio.toggle_mute()
+    check("M toggles mute", muted is True)
+    g.audio.toggle_mute()
+
+    # Regression: ESC while paused must return to a *playable* menu.
+    g.paused = True
+    g._handle_key(pygame.K_ESCAPE)
+    check("ESC from pause reaches menu", g.state is State.MENU)
+    check("pause flag cleared on menu", g.paused is False)
+    g.action()
+    check("menu accepts input after paused exit", g.state is State.READY)
+
+
+def test_audio_assets(g: Game) -> None:
+    print("audio")
+    if not g.audio.available:
+        print("  [SKIP] audio unavailable in this environment")
+        return
+    check("sound effects generated",
+          set(g.audio._sfx) == {"flap", "score", "hit", "swoosh"})
+    for name, sound in g.audio._sfx.items():
+        check(f"sfx '{name}' has duration", sound.get_length() > 0.05,
+              f"len={sound.get_length()}")
+    check("music loop generated",
+          g.audio._music_data is not None and len(g.audio._music_data) > 1000,
+          f"len={len(g.audio._music_data or b'')}")
+
+    # Decode the rendered music and verify it is audible (not silent,
+    # not clipping into a square wave).
+    import array
+    import io
+    import wave
+    with wave.open(io.BytesIO(g.audio._music_data)) as w:
+        raw = w.readframes(w.getnframes())
+    samples = array.array("h")
+    samples.frombytes(raw)
+    peak = max(abs(s) for s in samples)
+    rms = (sum(s * s for s in samples) / len(samples)) ** 0.5
+    check("music audible", peak > 3000, f"peak={peak}")
+    check("music has dynamic range", rms > 500, f"rms={rms}")
+    check("music not hard-clipped", peak < 32767, f"peak={peak}")
+
+
+def _is_greenish(c) -> bool:
+    return c[1] > 120 and c[1] > c[0] + 30 and c[1] > c[2] + 30
+
+
+def test_rendering(g: Game) -> None:
+    """Pixel-level checks standing in for visual inspection."""
+    print("rendering")
+    check("window size", g.screen.get_size() == (C.WINDOW_W, C.WINDOW_H))
+    canvas = g.canvas
+
+    # --- MENU: sky, ground and title text are drawn -----------------------
+    g._enter_menu()
+    g.update(1 / 120)
+    g.draw()
+    check("menu sky drawn", canvas.get_at((72, 5))[:3] == C.SKY_COLOR)
+    check("menu ground drawn",
+          canvas.get_at((72, C.GROUND_Y + 30))[:3] != C.SKY_COLOR)
+    whites = sum(1 for bx in range(34, 110) for by in range(28, 52)
+                 if canvas.get_at((bx, by))[:3] == art.TEXT_WHITE)
+    check("menu title rendered", whites > 100, f"white pixels={whites}")
+
+    # --- READY: first pipe with an open gap --------------------------------
+    g._enter_ready()
+    g.update(1 / 120)
+    g.draw()
+    pair = g.pipes.pairs[0]
+    x = int(pair.x)
+    gap_top = int(pair.gap_center - C.PIPE_GAP / 2)
+    gap_bot = int(pair.gap_center + C.PIPE_GAP / 2)
+    check("pipe body above gap", _is_greenish(canvas.get_at((x, gap_top - 15))[:3]))
+    check("pipe body below gap", _is_greenish(canvas.get_at((x, gap_bot + 15))[:3]))
+    # Sample inside the gap but above the skyline strip (y < 144); a cloud
+    # may drift in front, so only require that the pipe is *not* there.
+    y_sky = min(max(int(pair.gap_center), gap_top + 4), 135)
+    check("gap is open (no pipe)", not _is_greenish(canvas.get_at((x, y_sky))[:3]))
+
+    # --- PLAYING: the bird sprite is drawn at its position ----------------
+    g.action()  # READY -> PLAYING
+    g.bird.y = 100.0
+    g.update(1 / 120)
+    g.draw()
+    found = any(canvas.get_at((bx, by))[:3] == art.BODY
+                for bx in range(36, 53) for by in range(93, 107))
+    check("bird sprite rendered", found)
+
+    # --- GAME OVER: panel and banner are drawn ----------------------------
+    g._die()
+    for _ in range(120):
+        g.update(1 / 120)
+    check("reached game over", g.state is State.GAME_OVER)
+    g.panel_t = 1.0
+    g.draw()
+    check("score panel drawn",
+          canvas.get_at((C.VIRT_W // 2, 120))[:3] == art.PANEL)
+    reds = sum(1 for bx in range(40, 104) for by in range(44, 60)
+               if canvas.get_at((bx, by))[:3] == art.TEXT_RED)
+    check("GAME OVER banner rendered", reds > 20, f"red pixels={reds}")
+
+    # --- present step: upscale + CRT scanlines ----------------------------
+    g.draw()
+    row0 = g.screen.get_at((100, 0))[:3]
+    row1 = g.screen.get_at((100, 1))[:3]
+    check("scanlines darken every 3rd row", row0 != row1 and row0[2] <= row1[2],
+          f"row0={row0} row1={row1}")
+
+
+def test_bot_plays() -> None:
+    print("bot play (60 simulated seconds)")
+    g = make_game()
+    start_playing(g)
+    dt = 1 / 120
+    max_score = 0
+    deaths = 0
+    steps = int(60 / dt)
+    for _ in range(steps):
+        if g.state is State.GAME_OVER:
+            deaths += 1
+            g.action()   # -> READY
+            g.action()   # -> PLAYING
+            continue
+        if g.state is State.PLAYING:
+            # Aim at the pipe that can still physically hit the bird: a pipe
+            # keeps overlapping the bird for a while even after it has been
+            # scored (its 40 px body vs. the bird's fixed x).  If none can
+            # hit us any more, aim at the next pipe ahead.  The safe band for
+            # the bird's centre is gap_center +/- 20 px (gap 52, hitbox 6),
+            # so flap at +12 to stay inside it.
+            threat = [p for p in g.pipes.pairs
+                      if p.x + C.PIPE_W / 2 > C.BIRD_X - C.BIRD_HITBOX_R]
+            ahead = [p for p in g.pipes.pairs if p.x > C.BIRD_X]
+            candidates = sorted(threat or ahead, key=lambda p: p.x)
+            target = candidates[0].gap_center if candidates else None
+            if target is not None and g.bird.y > target + 12.0:
+                g.bird.flap()
+        # Update in *every* state so DYING can progress to GAME_OVER.
+        g.update(dt)
+        max_score = max(max_score, g.score)
+    check("bot scored at least 3 points", max_score >= 3,
+          f"max_score={max_score}")
+    check("bot survived a reasonable run", deaths <= 12,
+          f"deaths={deaths}")
+
+
+def main() -> int:
+    pygame.quit()  # make sure we start from a clean slate
+    g = make_game()
+    try:
+        start_playing(g)
+        check("menu -> ready -> playing flow", g.state is State.PLAYING)
+        test_bird_physics(g)
+        test_scoring(g)
+        test_death_and_restart()
+        g2 = make_game()
+        test_pause_and_mute(g2)
+        test_audio_assets(g2)
+        g3 = make_game()
+        test_rendering(g3)
+        test_bot_plays()
+    finally:
+        pygame.quit()
+
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} FAILURE(S): {', '.join(FAILURES)}")
+        return 1
+    print("All smoke tests passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

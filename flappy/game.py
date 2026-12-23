@@ -1,0 +1,429 @@
+"""Core game loop and state machine for the retro Flappy Bird clone.
+
+The game renders to a small virtual-resolution canvas (pixel art) which is
+upscaled with nearest-neighbour filtering and optionally overlaid with CRT
+scanlines.  States follow the original game:
+
+    MENU -> READY ("get ready") -> PLAYING -> DYING -> GAME_OVER -> READY...
+
+All timing uses a fixed physics timestep so behaviour is identical regardless
+of frame rate.
+"""
+from __future__ import annotations
+
+import enum
+import json
+import math
+from typing import Optional
+
+import pygame
+
+from . import art
+from . import constants as C
+from .audio import AudioEngine
+from .entities import Bird, Ground, PipeManager, Scenery
+
+
+class State(enum.Enum):
+    MENU = "menu"
+    READY = "ready"
+    PLAYING = "playing"
+    DYING = "dying"
+    GAME_OVER = "game_over"
+
+
+def _ease_out_cubic(t: float) -> float:
+    t = min(max(t, 0.0), 1.0)
+    return 1.0 - (1.0 - t) ** 3
+
+
+class Game:
+    """Owns the window, all entities and the state machine."""
+
+    def __init__(self) -> None:
+        # Initialise audio *before* pygame.init() so the pre_init() settings
+        # (sample rate / channels) are honoured by the mixer.
+        self.audio = AudioEngine()
+
+        pygame.init()
+        pygame.display.set_caption(C.WINDOW_CAPTION)
+
+        # --- presentation assets (all procedural, generated once) ----------
+        self.bird_frames = art.make_bird_frames()
+        self.sky = art.make_sky()
+        self.skyline = art.make_skyline()
+        self.bushes = art.make_bushes()
+        self.ground_tile = art.make_ground_tile()
+        self.medals = {kind: art.make_medal(kind)
+                       for _, kind in C.MEDAL_THRESHOLDS}
+        self.scanlines = self._build_scanlines()
+
+        try:  # window icon from the bird sprite
+            pygame.display.set_icon(
+                pygame.transform.scale(self.bird_frames[0], (32, 32))
+            )
+        except pygame.error:
+            pass
+
+        self.screen = pygame.display.set_mode((C.WINDOW_W, C.WINDOW_H))
+        self.canvas = pygame.Surface((C.VIRT_W, C.VIRT_H))
+        self.clock = pygame.time.Clock()
+
+        # --- entities ------------------------------------------------------
+        self.bird = Bird()
+        self.pipes = PipeManager()
+        self.ground = Ground()
+        self.scenery = Scenery()
+
+        # --- game state ----------------------------------------------------
+        self.state = State.MENU
+        self.paused = False
+        self.time = 0.0
+        self.score = 0
+        self.best = self._load_best()
+        self.new_best = False
+        self.flash = 0.0            # white death flash (0..1)
+        self.death_timer = 0.0
+        self.panel_t = 0.0          # game-over panel slide-in progress
+        self._acc = 0.0             # fixed-step accumulator
+
+        self._enter_menu()
+
+    # ------------------------------------------------------------------ save
+
+    def _load_best(self) -> int:
+        try:
+            with open(C.BEST_SCORE_FILE, "r", encoding="utf-8") as fh:
+                return int(json.load(fh).get("best", 0))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 0
+
+    def _save_best(self) -> None:
+        try:
+            with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
+                json.dump({"best": self.best}, fh)
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------- state flow
+
+    def _reset_world(self) -> None:
+        self.bird = Bird()
+        self.pipes.reset()
+        self.ground = Ground()
+        self.score = 0
+        self.new_best = False
+        self.flash = 0.0
+        self.death_timer = 0.0
+        self.panel_t = 0.0
+
+    def _enter_menu(self) -> None:
+        self._reset_world()
+        self.paused = False
+        self.state = State.MENU
+
+    def _enter_ready(self) -> None:
+        self._reset_world()
+        self.paused = False
+        self.pipes.place_first()
+        self.state = State.READY
+
+    def _start_playing(self) -> None:
+        self.state = State.PLAYING
+        self.bird.flap()
+        self.audio.play_flap()
+
+    def _die(self) -> None:
+        self.state = State.DYING
+        self.death_timer = 0.5
+        self.flash = 1.0
+        self.audio.play_hit()
+        if self.score > self.best:
+            self.best = self.score
+            self.new_best = True
+            self._save_best()
+
+    def _enter_game_over(self) -> None:
+        self.state = State.GAME_OVER
+        self.panel_t = 0.0
+        self.audio.play_swoosh()
+
+    # ----------------------------------------------------------------- input
+
+    def action(self) -> None:
+        """Primary input (space / click / up): flap or advance the UI."""
+        if self.paused:
+            return
+        if self.state is State.MENU:
+            self._enter_ready()
+        elif self.state is State.READY:
+            self._start_playing()
+        elif self.state is State.PLAYING:
+            self.bird.flap()
+            self.audio.play_flap()
+        elif self.state is State.GAME_OVER:
+            self._enter_ready()
+        # DYING ignores input, like the original.
+
+    def _handle_key(self, key: int) -> None:
+        if key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+            self.action()
+        elif key == pygame.K_ESCAPE:
+            if self.state is State.MENU:
+                raise SystemExit
+            if self.state is not State.DYING:
+                self._enter_menu()
+        elif key == pygame.K_p:
+            if self.state is State.PLAYING:
+                self.paused = not self.paused
+            elif self.paused:
+                self.paused = False
+        elif key == pygame.K_m:
+            self.audio.toggle_mute()
+        elif key == pygame.K_r and self.state is State.GAME_OVER:
+            self._enter_ready()
+
+    def _handle_events(self) -> None:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                raise SystemExit
+            elif event.type == pygame.KEYDOWN:
+                self._handle_key(event.key)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.action()
+
+    # --------------------------------------------------------------- updating
+
+    def update(self, dt: float) -> None:
+        """Advance the simulation by ``dt`` seconds (fixed step)."""
+        if self.paused:
+            return
+        self.time += dt
+        self.flash = max(0.0, self.flash - dt * 3.0)
+
+        if self.state in (State.MENU, State.READY):
+            # Bird hovers in place; nothing else moves.
+            self.bird.anim_t += dt
+        elif self.state is State.PLAYING:
+            self._update_playing(dt)
+        elif self.state is State.DYING:
+            self._update_dying(dt)
+        elif self.state is State.GAME_OVER:
+            self.panel_t = min(1.0, self.panel_t + dt * 3.0)
+
+    def _update_playing(self, dt: float) -> None:
+        self.bird.update(dt)
+        self.pipes.update(dt)
+        self.ground.update(dt)
+        self.scenery.update(dt)
+
+        gained = self.pipes.check_scored(self.bird.x)
+        if gained:
+            self.score += gained
+            self.audio.play_score()
+
+        # Ground collision.
+        if self.bird.y + C.BIRD_HITBOX_R >= C.GROUND_Y:
+            self.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R
+            self._die()
+            return
+
+        # Pipe collision.
+        if self.pipes.collides_with(*self.bird.hitbox):
+            self._die()
+
+    def _update_dying(self, dt: float) -> None:
+        self.bird.update_dying(dt)
+        self.death_timer -= dt
+        if self.death_timer <= 0.0:
+            self._enter_game_over()
+
+    # --------------------------------------------------------------- drawing
+
+    def _build_scanlines(self) -> pygame.Surface:
+        surf = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
+        for y in range(0, C.WINDOW_H, C.SCALE):
+            pygame.draw.line(surf, (0, 0, 0, C.SCANLINE_ALPHA), (0, y),
+                             (C.WINDOW_W, y), 1)
+        return surf
+
+    def _draw_panel(self, rect: pygame.Rect) -> None:
+        """Classic retro dialog box: white fill, black border, shading."""
+        pygame.draw.rect(self.canvas, art.PANEL_BORDER, rect.inflate(2, 2))
+        pygame.draw.rect(self.canvas, art.PANEL, rect)
+        pygame.draw.line(self.canvas, art.PANEL_SHADE,
+                         (rect.left + 1, rect.bottom - 1),
+                         (rect.right - 2, rect.bottom - 1), 1)
+        pygame.draw.line(self.canvas, art.PANEL_SHADE,
+                         (rect.right - 1, rect.top + 1),
+                         (rect.right - 1, rect.bottom - 2), 1)
+
+    def _medal_for(self, score: int) -> Optional[str]:
+        for threshold, kind in C.MEDAL_THRESHOLDS:
+            if score >= threshold:
+                return kind
+        return None
+
+    def _draw_bird(self) -> None:
+        if self.state is State.MENU:
+            self.bird.x = C.VIRT_W / 2
+            self.bird.y = 118 + C.MENU_BOB_AMPLITUDE * \
+                math.sin(self.time * C.MENU_BOB_SPEED)
+            self.bird.draw(self.canvas, self.bird_frames, angle=0.0)
+        elif self.state is State.READY:
+            self.bird.y = C.START_Y + C.MENU_BOB_AMPLITUDE * \
+                math.sin(self.time * C.MENU_BOB_SPEED)
+            self.bird.draw(self.canvas, self.bird_frames, angle=0.0)
+        else:
+            self.bird.draw(self.canvas, self.bird_frames)
+
+    def _draw_menu(self) -> None:
+        art.draw_text(self.canvas, "FLAPPY", 2, (C.VIRT_W / 2, 40),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, f"BEST {self.best}", 1,
+                      (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "SPACE OR CLICK - FLAP", 1,
+                      (C.VIRT_W / 2, 166), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
+                      (C.VIRT_W / 2, 178), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        if int(self.time * 2) % 2 == 0:  # blink
+            art.draw_text(self.canvas, "PRESS SPACE OR CLICK", 1,
+                          (C.VIRT_W / 2, 192), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+
+    def _draw_ready(self) -> None:
+        art.draw_text(self.canvas, "GET READY", 1, (C.VIRT_W / 2, 56),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "SPACE / CLICK TO FLAP!", 1,
+                      (C.VIRT_W / 2, 160), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+
+    def _draw_score_hud(self) -> None:
+        art.draw_text(self.canvas, str(self.score), 2, (C.VIRT_W / 2, 22),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+
+    def _draw_game_over(self) -> None:
+        offset = int((1.0 - _ease_out_cubic(self.panel_t)) * -160)
+
+        art.draw_text(self.canvas, "GAME OVER", 1,
+                      (C.VIRT_W / 2, 52 + offset),
+                      art.TEXT_RED, art.TEXT_WHITE, 1)
+
+        panel = pygame.Rect(0, 0, 116, 86)
+        panel.center = (C.VIRT_W // 2, 120 + offset)
+        self._draw_panel(panel)
+
+        art.draw_text(self.canvas, "SCORE", 1,
+                      (panel.centerx - 26, panel.top + 16),
+                      art.TEXT_GRAY, None)
+        art.draw_text(self.canvas, str(self.score), 1,
+                      (panel.centerx - 26, panel.top + 34),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+
+        medal = self._medal_for(self.score)
+        medal_pos = (panel.right - 26, panel.top + 30)
+        if medal:
+            self.canvas.blit(self.medals[medal],
+                             (medal_pos[0] - 11, medal_pos[1] - 11))
+        else:
+            pygame.draw.circle(self.canvas, art.PANEL_SHADE, medal_pos, 10, 1)
+            art.draw_text(self.canvas, "?", 1, medal_pos, art.TEXT_GRAY, None)
+
+        best_line = f"BEST {self.best}"
+        art.draw_text(self.canvas, best_line, 1,
+                      (panel.centerx - (14 if self.new_best else 0),
+                       panel.bottom - 14),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        if self.new_best:
+            art.draw_text(self.canvas, "NEW!", 1,
+                          (panel.centerx + 34, panel.bottom - 14),
+                          art.TEXT_RED, art.TEXT_WHITE, 1)
+
+        if self.panel_t >= 1.0:
+            art.draw_text(self.canvas, "SPACE - PLAY AGAIN", 1,
+                          (C.VIRT_W / 2, 176), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+            art.draw_text(self.canvas, "ESC - MENU", 1,
+                          (C.VIRT_W / 2, 188), art.TEXT_GRAY, art.TEXT_BLACK, 1)
+
+    def _draw_pause_overlay(self) -> None:
+        overlay = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 140))
+        self.canvas.blit(overlay, (0, 0))
+        art.draw_text(self.canvas, "PAUSED", 1, (C.VIRT_W / 2, 112),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "PRESS P TO RESUME", 1,
+                      (C.VIRT_W / 2, 134), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+
+    def draw(self) -> None:
+        c = self.canvas
+        c.blit(self.sky, (0, 0))
+        self.scenery.draw(c, self.skyline, self.bushes)
+
+        if self.state in (State.READY, State.PLAYING, State.DYING,
+                          State.GAME_OVER):
+            for pair in self.pipes.pairs:
+                pair.draw(c)
+
+        self.ground.draw(c, self.ground_tile)
+        self._draw_bird()
+
+        if self.state is State.MENU:
+            self._draw_menu()
+        elif self.state is State.READY:
+            self._draw_ready()
+        elif self.state in (State.PLAYING, State.DYING):
+            self._draw_score_hud()
+        elif self.state is State.GAME_OVER:
+            self._draw_score_hud()
+            self._draw_game_over()
+
+        if self.flash > 0:
+            flash = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+            flash.fill((255, 255, 255, int(255 * self.flash)))
+            c.blit(flash, (0, 0))
+
+        if self.paused:
+            self._draw_pause_overlay()
+
+        if self.audio.muted:
+            art.draw_text(c, "MUTED", 1, (16, 8), art.TEXT_GRAY,
+                          art.TEXT_BLACK, 1)
+
+        # Present: nearest-neighbour upscale + optional CRT scanlines.
+        self.screen.blit(
+            pygame.transform.scale(c, (C.WINDOW_W, C.WINDOW_H)), (0, 0)
+        )
+        if C.CRT_SCANLINES:
+            self.screen.blit(self.scanlines, (0, 0))
+        pygame.display.flip()
+
+    # ----------------------------------------------------------- main loop
+
+    def run(self) -> None:
+        self.audio.start_music()
+        try:
+            while True:
+                dt = min(self.clock.tick(C.FPS) / 1000.0, C.MAX_FRAME_TIME)
+                self._handle_events()
+
+                # Fixed-timestep simulation for deterministic physics.
+                self._acc += dt
+                while self._acc >= C.PHYSICS_STEP:
+                    self.update(C.PHYSICS_STEP)
+                    self._acc -= C.PHYSICS_STEP
+
+                self.draw()
+        except SystemExit:
+            pass
+        finally:
+            self.audio.stop_music()
+            pygame.quit()
+
+
+def main() -> None:
+    """Application entry point."""
+    Game().run()
+
+
+if __name__ == "__main__":
+    main()
