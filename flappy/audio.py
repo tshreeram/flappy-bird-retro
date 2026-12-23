@@ -199,8 +199,9 @@ def _build_music(rng: "np.Generator") -> bytes:
     """Compose and render a seamless looping chiptune track.
 
     Structure: 8 bars in C major (I - V - vi - IV x2) at :data:`constants.BPM`.
-    Channels: soft 25%-pulse arpeggio lead, alternating triangle bass, quiet
-    noise hats.  The whole mix is low-passed to stay gentle on the ears.
+    Channels: mellow same-octave pulse lead on quarter notes (rests on the
+    off-beats), steady triangle bass, quiet noise hats.  The whole mix is
+    low-passed to stay gentle on the ears.
     The loop length is an exact multiple of the bar length, so ``play(-1)``
     loops without a click or gap.
     """
@@ -233,19 +234,22 @@ def _build_music(rng: "np.Generator") -> bytes:
         for k in range(8):
             t0 = (bar * 8 + k) * eighth
 
-            # Lead: chord tone one octave up, soft 25% pulse, plucky decay.
-            lead_f = note_freq(chord[patterns[bar % 2][k]]) * 2.0
-            lead_n = int(eighth * 0.92 * sr)
-            lead = _osc("pulse25", _phase(lead_f, eighth * 0.92)) \
-                * _pluck(lead_n, 10.0) * 0.30
-            add(lead, t0)
+            # Lead: chord tone in its written octave, soft pulse, quick
+            # decay, quarter-note density - the off-beats are rests.
+            if k % 2 == 0:
+                lead_f = note_freq(chord[patterns[bar % 2][k]])
+                lead_n = int(eighth * 1.2 * sr)
+                lead = _osc("pulse25", _phase(lead_f, eighth * 1.2)) \
+                    * _pluck(lead_n, 8.0) * 0.20
+                add(lead, t0)
 
-            # Bass: root note alternating between two octaves, triangle.
-            bass_f = note_freq(chord[0]) / 2.0 * (2.0 if k % 2 else 1.0)
-            bass_n = int(eighth * 0.9 * sr)
-            bass = _osc("triangle", _phase(bass_f, eighth * 0.9)) \
-                * _pluck(bass_n, 5.0) * 0.20
-            add(bass, t0)
+            # Bass: root on the downbeat of each pair of beats, triangle.
+            if k % 4 == 0:
+                bass_f = note_freq(chord[0]) / 2.0
+                bass_n = int(eighth * 2.0 * sr)
+                bass = _osc("triangle", _phase(bass_f, eighth * 2.0)) \
+                    * _pluck(bass_n, 6.0) * 0.13
+                add(bass, t0)
 
             # Percussion: quiet noise hats on the off-beats only.
             if k % 2:
