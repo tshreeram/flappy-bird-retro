@@ -23,6 +23,7 @@ from . import constants as C
 from .audio import AudioEngine
 from .daynight import SkyCycle
 from .entities import Bird, Ground, PipeManager, Scenery
+from .particles import ParticleSystem
 
 
 class State(enum.Enum):
@@ -92,6 +93,9 @@ class Game:
         self.death_timer = 0.0
         self.panel_t = 0.0          # game-over panel slide-in progress
         self.sky_cycle = SkyCycle()
+        self.hit_stop = 0.0         # death freeze-frame remaining (s)
+        self.shake = 0.0            # death screen-shake remaining (s)
+        self.particles = ParticleSystem()
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
@@ -126,6 +130,9 @@ class Game:
         self.pipes.reset()
         self.ground = Ground()
         self.sky_cycle = SkyCycle()
+        self.hit_stop = 0.0
+        self.shake = 0.0
+        self.particles.clear()
         self.score = 0
         self.new_best = False
         self.flash = 0.0
@@ -145,13 +152,20 @@ class Game:
 
     def _start_playing(self) -> None:
         self.state = State.PLAYING
+        self._flap()
+
+    def _flap(self) -> None:
         self.bird.flap()
         self.audio.play_flap()
+        self.particles.burst_puff(self.bird.x - 5.0, self.bird.y + 5.0)
 
     def _die(self) -> None:
         self.state = State.DYING
         self.death_timer = 0.5
         self.flash = 1.0
+        self.hit_stop = C.HIT_STOP_TIME
+        self.shake = C.SHAKE_TIME
+        self.particles.burst_feathers(self.bird.x, self.bird.y)
         self.audio.play_hit()
         if self.score > self.best:
             self.best = self.score
@@ -183,8 +197,7 @@ class Game:
         elif self.state is State.READY:
             self._start_playing()
         elif self.state is State.PLAYING:
-            self.bird.flap()
-            self.audio.play_flap()
+            self._flap()
         elif self.state is State.GAME_OVER:
             self._enter_ready()
         # DYING ignores input, like the original.
@@ -225,9 +238,15 @@ class Game:
         """Advance the simulation by ``dt`` seconds (fixed step)."""
         if self.paused:
             return
+        if self.shake > 0.0:
+            self.shake = max(0.0, self.shake - dt)
+        if self.hit_stop > 0.0:
+            self.hit_stop = max(0.0, self.hit_stop - dt)
+            return
         self.time += dt
         self.flash = max(0.0, self.flash - dt * 3.0)
         self.sky_cycle.update(dt, self.score)
+        self.particles.update(dt)
 
         if self.state in (State.MENU, State.READY):
             # Bird hovers in place; nothing else moves.
@@ -254,6 +273,7 @@ class Game:
             if not coin.collected and coin.collides_with(*self.bird.hitbox):
                 coin.collected = True
                 self.coins += 1
+                self.particles.burst_sparkle(coin.x, coin.y)
                 self._save_profile()
                 self.audio.play_coin()
 
@@ -413,6 +433,7 @@ class Game:
 
         self.ground.draw(c, self.ground_tile)
         self._draw_bird()
+        self.particles.draw(c)
 
         if self.sky_cycle.tint_alpha > 0:
             self._tint.fill((*self.sky_cycle.tint, self.sky_cycle.tint_alpha))
@@ -441,8 +462,15 @@ class Game:
                           art.TEXT_BLACK, 1)
 
         # Present: nearest-neighbour upscale + optional CRT scanlines.
+        # Death shake offsets the whole presented frame.
+        ox = oy = 0
+        if self.shake > 0.0:
+            amp = 5.0 * self.shake / C.SHAKE_TIME
+            ox = int(round(math.sin(self.time * 91.0) * amp))
+            oy = int(round(math.cos(self.time * 77.0) * amp * 0.6))
+        self.screen.fill(art.PANEL_BORDER)
         self.screen.blit(
-            pygame.transform.scale(c, (C.WINDOW_W, C.WINDOW_H)), (0, 0)
+            pygame.transform.scale(c, (C.WINDOW_W, C.WINDOW_H)), (ox, oy)
         )
         if C.CRT_SCANLINES:
             self.screen.blit(self.scanlines, (0, 0))

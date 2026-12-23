@@ -26,7 +26,7 @@ import pygame  # noqa: E402
 
 from flappy import art  # noqa: E402
 from flappy import constants as C  # noqa: E402
-from flappy.entities import PipePair  # noqa: E402
+from flappy.entities import Coin, PipePair  # noqa: E402
 from flappy.game import Game, State  # noqa: E402
 
 FAILURES: list[str] = []
@@ -143,7 +143,7 @@ def test_audio_assets(g: Game) -> None:
         print("  [SKIP] audio unavailable in this environment")
         return
     check("sound effects generated",
-          set(g.audio._sfx) == {"flap", "score", "hit", "swoosh"})
+          set(g.audio._sfx) == {"flap", "score", "hit", "swoosh", "coin"})
     for name, sound in g.audio._sfx.items():
         check(f"sfx '{name}' has duration", sound.get_length() > 0.05,
               f"len={sound.get_length()}")
@@ -309,6 +309,42 @@ def test_day_night() -> None:
           f"row={set(row)}")
 
 
+def test_juice() -> None:
+    print("juice: particles / hit-stop / shake")
+    g = make_game()
+    start_playing(g)
+    g.particles.clear()
+    g.action()
+    check("flap spawns a puff", g.particles.count > 0)
+    g.pipes.coins.append(Coin(C.BIRD_X, g.bird.y))
+    g.update(1 / 120)
+    check("coin pickup sparkles", g.particles.count > 4,
+          f"count={g.particles.count}")
+    check("coin counted", g.coins == 1)
+
+    n = g.particles.count
+    g.bird.vy = 300.0
+    g.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g.update(1 / 120)
+    check("death triggers hit-stop", g.hit_stop > 0.0)
+    check("death triggers shake", g.shake > 0.0)
+    check("death bursts feathers", g.particles.count > n + 8,
+          f"count={g.particles.count}")
+    g.draw()  # exercises the shake presentation path
+
+    timer = g.death_timer
+    for _ in range(6):
+        g.update(1 / 120)
+    check("hit-stop freezes the death timer", g.death_timer == timer,
+          f"timer={g.death_timer}")
+    for _ in range(240):  # 2 simulated seconds
+        g.update(1 / 120)
+    check("game over within 2s after hit-stop", g.state is State.GAME_OVER,
+          f"state={g.state}")
+    g.action()  # GAME_OVER -> READY
+    check("restart clears particles", g.particles.count == 0)
+
+
 def test_bot_plays() -> None:
     print("bot play (60 simulated seconds)")
     g = make_game()
@@ -362,6 +398,7 @@ def main() -> int:
         test_rendering(g3)
         test_difficulty_modes()
         test_day_night()
+        test_juice()
         test_bot_plays()
     finally:
         pygame.quit()

@@ -60,6 +60,8 @@ PIPE_GAP = 52.0             # vertical opening between the pipe caps
 PIPE_GAP_MARGIN = 24.0      # keep the gap away from the sky / ground edges
 COIN_R = 4.0                # collectible coin radius (pickup hitbox)
 COIN_CHANCE = 0.35          # probability a spawned pipe pair carries a coin
+HIT_STOP_TIME = 0.09        # freeze-frame on death (impact feel)
+SHAKE_TIME = 0.3            # screen-shake duration after death
 FIRST_PIPE_X = 136.0        # pipe position on the "Get Ready" screen; placed
                             # far enough right to give ~0.8 s of reaction time
                             # -------------------------------------------------------------- difficulty --
