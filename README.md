@@ -1,39 +1,20 @@
 # FLAPPY BIRD — Retro Edition
 
-A 1:1-style clone of the classic *Flappy Bird*, rebuilt with a chunky
-**retro / 8-bit aesthetic**: pixel-art sprites, a PICO-8/NES-style palette,
-pixel text, an original chiptune soundtrack and CRT scanlines.
+A retro Flappy Bird clone in pygame: chunky pixel-art sprites, a PICO-8
+palette, CRT scanlines, an original chiptune soundtrack and 8-bit SFX.
+All graphics and audio are generated procedurally at runtime, so the
+repository ships with zero binary assets.
 
-Everything — graphics **and** audio — is generated procedurally at runtime,
-so the repository ships with zero binary assets.
+## Requirements
 
-## Features
-
-| Feature | Details |
-|---|---|
-| Classic gameplay | Gravity, flap impulse, pipe gaps, one-touch controls |
-| Retro rendering | 144×256 virtual pixel-art resolution upscaled ×3 (nearest-neighbour), optional CRT scanlines |
-| Retro audio | Original chiptune loop (square lead / triangle bass / noise hats) + 8-bit style SFX, all synthesised with NumPy |
-| Full game flow | Menu → Get Ready → Playing → Death → Game Over → restart |
-| Scoring & medals | Score per pipe passed; bronze / silver / gold / platinum medals (10 / 20 / 30 / 40) |
-| Best score | Persisted to `best_score.json` between sessions |
-| Death sequence | White flash, nose-dive fall, ground bounce, sliding score panel |
-| Quality of life | Pause, mute, best-score tracking, fixed-timestep physics (frame-rate independent) |
-
-## Controls
-
-| Input | Action |
-|---|---|
-| `SPACE` / `↑` / `W` / Left click | Flap (also start / restart) |
-| `P` | Pause / resume |
-| `M` | Mute / unmute |
-| `ESC` | Back to menu (quit from menu) |
-| `R` | Restart from the game-over screen |
+- Python 3 with `pygame` and `numpy` (see `requirements.txt`)
+- The project virtualenv: `./.venv` (`.\.venv\Scripts\python.exe` on Windows)
 
 ## Running the game
 
+From the project root:
+
 ```bash
-# from the project root (D:\Code\qwen4_basalt_testing)
 .venv\Scripts\activate
 pip install -r requirements.txt
 python main.py
@@ -45,32 +26,74 @@ Or without activating the venv:
 .venv\Scripts\python main.py
 ```
 
-## Running the tests
+## Controls
 
-Headless smoke tests drive the real game loop (SDL dummy drivers),
-including a 60-second bot-played run:
+| Input | Action |
+|---|---|
+| `SPACE` / `W` / left click | Flap; advance menus and restart |
+| `UP` / `DOWN` (title screen) | Cycle bird skins — an unowned skin is auto-bought when affordable, otherwise skipped |
+| `UP` | Flap during play |
+| `LEFT` / `RIGHT` (title screen) | Switch difficulty: CHILL / NORMAL / INSANE |
+| `P` | Pause / resume |
+| `M` | Mute / unmute |
+| `ESC` | Back to menu (quit from menu) |
+| `R` | Restart from the game-over screen |
+
+## Features
+
+- **Difficulty ramp** — pipes speed up and gaps narrow as your score
+  climbs, clamped per mode; the selected mode persists between sessions.
+- **Day/night cycle** — every 10 points the sky eases through day, dusk,
+  night and dawn; stars and a moon appear at night.
+- **Coins** — spawn in pipe gaps on about 35% of pipes; fly into them to
+  collect. Your wallet persists between sessions.
+- **Bird skins** — five skins: CLASSIC (free), SHADOW (25), ROBIN (50),
+  GOLD (100) and MINT (150) coins. Cycle and buy them on the title screen.
+- **Scoring and medals** — one point per pipe passed; bronze / silver /
+  gold / platinum medals at 10 / 20 / 30 / 40. Your best score is kept.
+- **Juice** — feather bursts on death, sparkles on coin pickup, puffs on
+  flap, and a hit-stop freeze plus screen shake on death.
+
+## Save file
+
+`best_score.json` is created at runtime and holds your best score,
+difficulty mode, coin wallet, owned skins and selected skin. Delete it to
+reset.
+
+## Tests
+
+Headless suites (SDL dummy drivers) drive the real game code:
 
 ```bash
-.venv\Scripts\python tests\smoke_test.py
+.venv\Scripts\python tests\smoke_test.py   # smoke suite incl. bot play
+.venv\Scripts\python tests\test_juice.py   # particle system
+.venv\Scripts\python tests\test_skins.py   # skins and profile
 ```
+
+All three must pass.
 
 ## Project layout
 
 ```
 main.py               # entry point
 flappy/
-  constants.py        # every tunable value (physics, layout, palette flags)
-  art.py              # procedural pixel-art asset generation + pixel text
-  audio.py            # chiptune synthesiser (SFX + music loop)
-  entities.py         # Bird, PipePair/PipeManager, Ground, Scenery
   game.py             # state machine, input, HUD, main loop
+  entities.py         # bird, pipes, coins, ground, scenery
+  art.py              # procedural pixel-art generation + pixel text
+  audio.py            # chiptune synthesiser (SFX + music loop)
+  constants.py        # every tunable value (physics, difficulty, palette)
+  daynight.py         # score-driven sky phases
+  particles.py        # particle system (feathers, sparkles, puffs)
+  skins.py            # bird skins and profile persistence
 tests/
-  smoke_test.py       # headless smoke tests incl. bot play
-best_score.json       # created at runtime (best score)
+  smoke_test.py       # headless smoke suite incl. a 60-second bot run
+  test_juice.py       # particle-system unit tests
+  test_skins.py       # skin and profile unit tests
+best_score.json       # created at runtime (progress / settings)
 ```
 
-## Tuning the game
+## Tuning
 
-Balance lives in `flappy/constants.py`: gravity, flap impulse, pipe speed,
-gap size, spacing, medal thresholds, scanline toggle (`CRT_SCANLINES`),
-music tempo (`BPM`) — change a number, the game follows.
+Balance lives in `flappy/constants.py`: gravity, flap impulse, per-mode
+difficulty presets, coin spawn chance, medal thresholds, the scanline
+toggle and music tempo — change a number, the game follows.
