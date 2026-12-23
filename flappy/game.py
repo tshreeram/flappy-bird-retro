@@ -53,6 +53,7 @@ class Game:
 
         # --- persistence ---------------------------------------------------
         self.best, self.mode, self.profile = self._load_profile()
+        self.audio.set_volume(self.profile["volume"])
 
         # --- presentation assets (all procedural, generated once) ----------
         self.bird_frames = art.make_bird_frames(
@@ -61,6 +62,7 @@ class Game:
         self.moon = art.make_moon()
         self.coin_sprite = art.make_coin()
         self._tint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+        self._bright = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self.skyline = art.make_skyline()
         self.bushes = art.make_bushes()
         self.ground_tile = art.make_ground_tile()
@@ -126,7 +128,9 @@ class Game:
                 json.dump({"best": self.best, "mode": self.mode,
                            "coins": self.profile["coins"],
                            "owned": self.profile["owned"],
-                           "skin": self.profile["skin"]}, fh)
+                           "skin": self.profile["skin"],
+                           "volume": self.profile["volume"],
+                           "brightness": self.profile["brightness"]}, fh)
         except OSError:
             pass
 
@@ -214,6 +218,19 @@ class Game:
         self._save_profile()
         self.audio.play_blip()
 
+    def _adjust_volume(self, delta: float) -> None:
+        """Nudge the master volume by ``delta`` (0.0-1.0) and persist it."""
+        self.profile["volume"] = round(
+            min(1.0, max(0.0, self.profile["volume"] + delta)), 2)
+        self.audio.set_volume(self.profile["volume"])
+        self._save_profile()
+
+    def _adjust_brightness(self, delta: float) -> None:
+        """Nudge the screen brightness by ``delta`` (0.5-1.5) and persist."""
+        self.profile["brightness"] = round(
+            min(1.5, max(0.5, self.profile["brightness"] + delta)), 2)
+        self._save_profile()
+
     # ----------------------------------------------------------------- input
 
     def action(self) -> None:
@@ -231,6 +248,17 @@ class Game:
         # DYING ignores input, like the original.
 
     def _handle_key(self, key: int) -> None:
+        if self.paused:
+            # Settings overlay owns the arrows; P / ESC close it.
+            if key in (pygame.K_LEFT, pygame.K_RIGHT):
+                self._adjust_volume(-0.1 if key == pygame.K_LEFT else 0.1)
+                return
+            if key in (pygame.K_UP, pygame.K_DOWN):
+                self._adjust_brightness(0.1 if key == pygame.K_UP else -0.1)
+                return
+            if key in (pygame.K_p, pygame.K_ESCAPE):
+                self.paused = False
+                return
         if key in (pygame.K_UP, pygame.K_DOWN) \
                 and self.state is State.MENU:
             self._cycle_skin(-1 if key == pygame.K_UP else 1)
@@ -242,10 +270,8 @@ class Game:
             if self.state is not State.DYING:
                 self._enter_menu()
         elif key == pygame.K_p:
-            if self.state is State.PLAYING:
-                self.paused = not self.paused
-            elif self.paused:
-                self.paused = False
+            if self.state in (State.MENU, State.PLAYING):
+                self.paused = True
         elif key == pygame.K_m:
             self.audio.toggle_mute()
         elif key in (pygame.K_LEFT, pygame.K_RIGHT) \
@@ -454,10 +480,21 @@ class Game:
         overlay = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 140))
         self.canvas.blit(overlay, (0, 0))
-        art.draw_text(self.canvas, "PAUSED", 1, (C.VIRT_W / 2, 112),
+        cx = C.VIRT_W / 2
+        art.draw_text(self.canvas, "PAUSED", 1, (cx, 100),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "PRESS P TO RESUME", 1,
-                      (C.VIRT_W / 2, 134), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas,
+                      f"VOLUME {round(self.profile['volume'] * 100)}%", 1,
+                      (cx, 116), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas,
+                      f"BRIGHTNESS {round(self.profile['brightness'] * 100)}%",
+                      1, (cx, 128), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "LEFT/RIGHT-VOL", 1, (cx, 146),
+                      art.TEXT_GRAY, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "UP/DN-BRIGHT", 1, (cx, 158),
+                      art.TEXT_GRAY, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "P-RESUME", 1, (cx, 170),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def draw(self) -> None:
         c = self.canvas
@@ -501,6 +538,14 @@ class Game:
         if self.audio.muted:
             art.draw_text(c, "MUTED", 1, (16, 8), art.TEXT_GRAY,
                           art.TEXT_BLACK, 1)
+
+        b = self.profile["brightness"]
+        if b != 1.0:
+            if b < 1.0:
+                self._bright.fill((0, 0, 0, int((1.0 - b) * 255)))
+            else:
+                self._bright.fill((255, 255, 255, int((b - 1.0) * 170)))
+            c.blit(self._bright, (0, 0))
 
         # Present: nearest-neighbour upscale + optional CRT scanlines.
         # Death shake offsets the whole presented frame.

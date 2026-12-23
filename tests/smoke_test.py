@@ -12,6 +12,7 @@ Run with:
 from __future__ import annotations
 
 import os
+import random
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +30,7 @@ from flappy import audio as A  # noqa: E402
 from flappy import constants as C  # noqa: E402
 from flappy.entities import Coin, PipePair  # noqa: E402
 from flappy.game import Game, State  # noqa: E402
+from flappy import skins  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -129,13 +131,162 @@ def test_pause_and_mute(g: Game) -> None:
     check("M toggles mute", muted is True)
     g.audio.toggle_mute()
 
-    # Regression: ESC while paused must return to a *playable* menu.
+    # ESC while paused closes the settings overlay; the run keeps going.
     g.paused = True
     g._handle_key(pygame.K_ESCAPE)
-    check("ESC from pause reaches menu", g.state is State.MENU)
-    check("pause flag cleared on menu", g.paused is False)
+    check("ESC closes the pause overlay", g.paused is False)
+    check("ESC keeps the run playing", g.state is State.PLAYING,
+          f"state={g.state}")
+    g.bird.vy = 100.0  # downward, so the flap impulse is observable
     g.action()
-    check("menu accepts input after paused exit", g.state is State.READY)
+    check("game playable after ESC from pause", g.bird.vy < 0)
+
+
+def _band_whites(surface, y0: int, y1: int) -> set:
+    return {(x, y) for x in range(C.VIRT_W) for y in range(y0, y1)
+            if surface.get_at((x, y))[:3] == art.TEXT_WHITE}
+
+
+def _check_overlay_line(canvas, text: str, y: int, name: str) -> None:
+    """The overlay text band on ``canvas`` must match ``text`` rendered by
+    the game's own font, pixel for pixel."""
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, text, 1, (C.VIRT_W / 2, y),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _band_whites(scratch, y - 3, y + 4)
+    actual = _band_whites(canvas, y - 3, y + 4)
+    check(name, bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+
+
+def test_pause_settings() -> None:
+    print("pause settings: volume / brightness")
+    import json
+
+    g = make_game()
+    check("default volume is 100%", g.profile["volume"] == 1.0)
+    check("default brightness is 100%", g.profile["brightness"] == 1.0)
+
+    # --- the overlay renders the current settings while paused -------------
+    start_playing(g)
+    g._handle_key(pygame.K_p)
+    check("P opens the settings overlay", g.paused)
+    y0, x0 = g.bird.y, g.pipes.pairs[0].x
+    g.update(1 / 120)
+    g.update(1 / 120)
+    check("bird frozen while paused", g.bird.y == y0)
+    check("pipes frozen while paused", g.pipes.pairs[0].x == x0)
+    g.draw()
+    _check_overlay_line(g.canvas, "PAUSED", 100, "PAUSED title rendered")
+    _check_overlay_line(g.canvas, "VOLUME 100%", 116, "volume line rendered")
+    _check_overlay_line(g.canvas, "BRIGHTNESS 100%", 128,
+                        "brightness line rendered")
+    _check_overlay_line(g.canvas, "P-RESUME", 170, "resume hint rendered")
+    glyph = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(glyph, "%", 1, (C.VIRT_W / 2, 116),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("percent glyph renders", len(_band_whites(glyph, 113, 120)) > 4)
+
+    # --- arrows tune the settings in 10% steps, clamped at both ends -------
+    g._handle_key(pygame.K_LEFT)
+    check("LEFT lowers volume 10%", abs(g.profile["volume"] - 0.9) < 1e-9)
+    for _ in range(12):
+        g._handle_key(pygame.K_LEFT)
+    check("volume clamps at 0%", g.profile["volume"] == 0.0)
+    for _ in range(25):
+        g._handle_key(pygame.K_RIGHT)
+    check("volume clamps at 100%", g.profile["volume"] == 1.0)
+    g._handle_key(pygame.K_UP)
+    check("UP raises brightness 10%",
+          abs(g.profile["brightness"] - 1.1) < 1e-9)
+    for _ in range(12):
+        g._handle_key(pygame.K_UP)
+    check("brightness clamps at 150%", g.profile["brightness"] == 1.5)
+    for _ in range(15):
+        g._handle_key(pygame.K_DOWN)
+    check("brightness clamps at 50%", g.profile["brightness"] == 0.5)
+
+    # --- settings persist and reload ---------------------------------------
+    g._handle_key(pygame.K_LEFT)    # volume -> 0.9
+    g._handle_key(pygame.K_UP)      # brightness -> 0.6
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("volume persisted", saved.get("volume") == 0.9, f"file={saved}")
+    check("brightness persisted", saved.get("brightness") == 0.6,
+          f"file={saved}")
+    g3 = Game()
+    check("reloaded game restores volume", g3.profile["volume"] == 0.9)
+    check("reloaded game restores brightness", g3.profile["brightness"] == 0.6)
+
+    # --- in the menu the same arrows tune settings instead of cycling ------
+    g2 = make_game()
+    g2._handle_key(pygame.K_p)
+    check("P pauses in the menu", g2.paused)
+    g2._handle_key(pygame.K_DOWN)
+    g2._handle_key(pygame.K_LEFT)
+    check("menu arrows tune settings while paused",
+          g2.profile["brightness"] == 0.9 and g2.profile["volume"] == 0.9,
+          f"vol={g2.profile['volume']} bright={g2.profile['brightness']}")
+    check("menu skin cycling blocked while paused",
+          g2.profile["skin"] == "classic")
+    check("menu mode cycling blocked while paused", g2.mode == "normal")
+    g2._handle_key(pygame.K_p)
+    check("P closes the overlay in the menu", not g2.paused)
+
+    # --- the volume seam reaches the mixer objects --------------------------
+    if not g.audio.available:
+        print("  [SKIP] audio unavailable in this environment")
+    else:
+        g.audio.set_volume(0.5)
+        check("set_volume(0.5) scales sfx output",
+              abs(g.audio._sfx["flap"].get_volume()
+                  - C.SFX_VOLUME * 0.5) < 1e-6,
+              f"got={g.audio._sfx['flap'].get_volume()}")
+        g.audio.toggle_mute()
+        check("mute drives sfx volume to zero",
+              g.audio._sfx["flap"].get_volume() == 0.0)
+        g.audio.toggle_mute()
+        check("unmute restores scaled sfx volume",
+              abs(g.audio._sfx["flap"].get_volume()
+                  - C.SFX_VOLUME * 0.5) < 1e-6)
+        mv = pygame.mixer.music.get_volume()
+        check("set_volume(0.5) scales music output",
+              abs(mv - C.MUSIC_VOLUME * 0.5) <= 0.005, f"music={mv}")
+        g.audio.set_volume(5.0)
+        check("set_volume clamps above 1.0", g.audio.volume == 1.0)
+        g.audio.set_volume(-1.0)
+        check("set_volume clamps below 0.0", g.audio.volume == 0.0)
+        g.audio.set_volume(1.0)
+
+    # --- validate_profile repairs out-of-range settings --------------------
+    bad = skins.validate_profile({"coins": 0, "owned": ["classic"],
+                                  "skin": "classic", "volume": 5.0,
+                                  "brightness": -2.0})
+    check("validate clamps volume to 1.0", bad["volume"] == 1.0)
+    check("validate clamps brightness to 0.5", bad["brightness"] == 0.5)
+    missing = skins.validate_profile({"coins": 0, "owned": ["classic"],
+                                      "skin": "classic"})
+    check("missing settings fall back to defaults",
+          missing["volume"] == 1.0 and missing["brightness"] == 1.0)
+
+    # --- brightness changes rendered pixels ---------------------------------
+    g.pipes.rng = random.Random(1)      # deterministic "day" start phase
+    g._enter_menu()
+    g.update(1 / 120)
+    g.profile["brightness"] = 1.0
+    g.draw()
+    px0 = g.canvas.get_at((72, 5))[:3]
+    check("neutral brightness leaves the sky untouched", px0 == C.SKY_COLOR,
+          f"pixel={px0}")
+    for b, alpha, white in ((0.5, int(0.5 * 255), False),
+                            (1.5, int(0.5 * 170), True)):
+        g.profile["brightness"] = b
+        g.draw()
+        px = g.canvas.get_at((72, 5))[:3]
+        exp = tuple(int(s * (255 - alpha) / 255
+                        + (255 if white else 0) * alpha / 255) for s in px0)
+        check(f"brightness {round(b * 100)}% blends by alpha {alpha}",
+              all(abs(px[i] - exp[i]) <= 2 for i in range(3)),
+              f"got={px} expected~{exp}")
 
 
 def test_audio_assets(g: Game) -> None:
@@ -406,6 +557,7 @@ def test_juice() -> None:
 def test_coin_visible() -> None:
     print("coin visibility (regression: in-world sprite)")
     g = make_game()
+    g.pipes.rng = random.Random(7)   # the run starts on "day" (no tint)
     start_playing(g)
     g.pipes.coins.append(Coin(84.0, 100.0))
     g.update(1 / 120)
@@ -418,8 +570,7 @@ def test_coin_visible() -> None:
 
 def _skin_line_whites(surface) -> set:
     """White text pixels of the menu SKIN line band (y 158..169)."""
-    return {(x, y) for x in range(C.VIRT_W) for y in range(158, 170)
-            if surface.get_at((x, y))[:3] == art.TEXT_WHITE}
+    return _band_whites(surface, 158, 170)
 
 
 def _check_skin_line(canvas, text: str, name: str) -> None:
@@ -583,6 +734,7 @@ def main() -> int:
         g2 = make_game()
         test_pause_and_mute(g2)
         test_audio_assets(g2)
+        test_pause_settings()
         test_soft_cues()
         g3 = make_game()
         test_rendering(g3)

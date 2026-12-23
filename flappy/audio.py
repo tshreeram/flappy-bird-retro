@@ -290,6 +290,7 @@ class AudioEngine:
     def __init__(self) -> None:
         self.available = False
         self.muted = False
+        self.volume = 1.0
         self._sfx: Dict[str, pygame.mixer.Sound] = {}
         self._music_data: Optional[bytes] = None
 
@@ -324,7 +325,7 @@ class AudioEngine:
     # -- internal ----------------------------------------------------------
 
     def _apply_volume(self) -> None:
-        factor = 0.0 if self.muted else 1.0
+        factor = (0.0 if self.muted else 1.0) * self.volume
         for sound in self._sfx.values():
             sound.set_volume(C.SFX_VOLUME * factor)
         if self.available:
@@ -367,9 +368,7 @@ class AudioEngine:
         try:
             pygame.mixer.music.load(io.BytesIO(self._music_data))
             pygame.mixer.music.play(-1)
-            pygame.mixer.music.set_volume(
-                C.MUSIC_VOLUME * (0.0 if self.muted else 1.0)
-            )
+            self._apply_volume()
         except pygame.error as exc:  # pragma: no cover
             print(f"[audio] music unavailable: {exc}")
 
@@ -380,6 +379,11 @@ class AudioEngine:
             pygame.mixer.music.stop()
         except pygame.error:
             pass
+
+    def set_volume(self, value: float) -> None:
+        """Set the master volume (0.0-1.0); composes with mute."""
+        self.volume = min(1.0, max(0.0, float(value)))
+        self._apply_volume()
 
     def toggle_mute(self) -> bool:
         """Flip the mute state; returns the new muted flag."""

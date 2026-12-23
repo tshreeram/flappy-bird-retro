@@ -42,7 +42,8 @@ def get_skin(skin_id: str) -> dict | None:
 
 def default_profile() -> dict:
     """A fresh profile for a new player."""
-    return {"coins": 0, "owned": ["classic"], "skin": "classic"}
+    return {"coins": 0, "owned": ["classic"], "skin": "classic",
+            "volume": 1.0, "brightness": 1.0}
 
 
 def validate_profile(raw: object) -> dict:
@@ -69,6 +70,13 @@ def validate_profile(raw: object) -> dict:
     skin = raw.get("skin")
     if isinstance(skin, str) and skin in profile["owned"]:
         profile["skin"] = skin
+
+    volume = raw.get("volume")
+    if isinstance(volume, (int, float)) and not isinstance(volume, bool):
+        profile["volume"] = min(1.0, max(0.0, float(volume)))
+    brightness = raw.get("brightness")
+    if isinstance(brightness, (int, float)) and not isinstance(brightness, bool):
+        profile["brightness"] = min(1.5, max(0.5, float(brightness)))
     return profile
 
 
