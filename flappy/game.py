@@ -180,7 +180,7 @@ class Game:
     def _enter_game_over(self) -> None:
         self.state = State.GAME_OVER
         self.panel_t = 0.0
-        self.audio.play_swoosh()
+        self.audio.play_gameover()
 
     def _cycle_mode(self, direction: int) -> None:
         """Switch the difficulty preset from the menu (wraps both ways)."""
@@ -189,7 +189,7 @@ class Game:
         self.mode = order[(idx + direction) % len(order)]
         self.pipes.set_difficulty(self.mode)
         self._save_profile()
-        self.audio.play_swoosh()
+        self.audio.play_blip()
 
     def _apply_skin(self) -> None:
         """Rebuild the bird frames with the selected skin's palette."""
@@ -212,7 +212,7 @@ class Game:
                 self.skin_notice_t = self.time + 1.2
         self._apply_skin()
         self._save_profile()
-        self.audio.play_swoosh()
+        self.audio.play_blip()
 
     # ----------------------------------------------------------------- input
 

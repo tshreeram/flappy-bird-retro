@@ -177,18 +177,32 @@ def _sfx_coin(rng: "np.Generator") -> "np.ndarray":
     return out
 
 
-def _sfx_swoosh(rng: "np.Generator") -> "np.ndarray":
-    """Filtered noise swoosh used when the game-over panel appears.
+def _sfx_blip(rng: "np.Generator") -> "np.ndarray":
+    """Soft dry UI blip for menu switches (mode and skin cycles).
 
-    Kept quiet - it follows the death crash immediately and should not
-    compete with it for attention.
+    One short tone with a fast exponential decay - no noise, no sweep,
+    no wobble.  Replaces the white-noise swoosh that felt clanky when
+    flipping through menu options.
     """
-    dur = 0.5
+    dur = 0.08
     n = int(dur * C.SAMPLE_RATE)
-    t = np.linspace(0.0, 1.0, n)
-    env = np.where(t < 0.25, t / 0.25, np.exp(-(t - 0.25) * 6.0))
-    x = rng.standard_normal(n) * env * 0.25
-    return np.convolve(x, np.array([0.25, 0.5, 0.25]), mode="same")
+    return _osc("sine", _phase(784.0, dur)) * _pluck(n, 14.0) * 0.24
+
+
+def _sfx_gameover(rng: "np.Generator") -> "np.ndarray":
+    """Gentle two-note descent played when the game-over panel appears.
+
+    Warm low sine notes (E4 -> B3), quiet and softly decaying - it fires
+    right after the death crash and must not compete with it.
+    """
+    out = np.zeros(int(0.42 * C.SAMPLE_RATE))
+    for i, freq in enumerate((329.63, 246.94)):
+        n = int(0.18 * C.SAMPLE_RATE)
+        seg = _osc("sine", _phase(freq, 0.18)) * _pluck(n, 12.0) * 0.16
+        s = int(i * 0.24 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -293,7 +307,8 @@ class AudioEngine:
                 "flap": _sfx_flap,
                 "score": _sfx_score,
                 "hit": _sfx_hit,
-                "swoosh": _sfx_swoosh,
+                "blip": _sfx_blip,
+                "gameover": _sfx_gameover,
                 "coin": _sfx_coin,
             }
             for name, build in builders.items():
@@ -336,8 +351,11 @@ class AudioEngine:
     def play_hit(self) -> None:
         self.play("hit")
 
-    def play_swoosh(self) -> None:
-        self.play("swoosh")
+    def play_blip(self) -> None:
+        self.play("blip")
+
+    def play_gameover(self) -> None:
+        self.play("gameover")
 
     def play_coin(self) -> None:
         self.play("coin")

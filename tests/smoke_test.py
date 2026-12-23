@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 import pygame  # noqa: E402
 
 from flappy import art  # noqa: E402
+from flappy import audio as A  # noqa: E402
 from flappy import constants as C  # noqa: E402
 from flappy.entities import Coin, PipePair  # noqa: E402
 from flappy.game import Game, State  # noqa: E402
@@ -143,7 +144,8 @@ def test_audio_assets(g: Game) -> None:
         print("  [SKIP] audio unavailable in this environment")
         return
     check("sound effects generated",
-          set(g.audio._sfx) == {"flap", "score", "hit", "swoosh", "coin"})
+          set(g.audio._sfx) == {"flap", "score", "hit", "blip",
+                                "gameover", "coin"})
     for name, sound in g.audio._sfx.items():
         check(f"sfx '{name}' has duration", sound.get_length() > 0.05,
               f"len={sound.get_length()}")
@@ -165,6 +167,48 @@ def test_audio_assets(g: Game) -> None:
     check("music audible", peak > 3000, f"peak={peak}")
     check("music has dynamic range", rms > 500, f"rms={rms}")
     check("music not hard-clipped", peak < 32767, f"peak={peak}")
+
+
+def test_soft_cues() -> None:
+    """Regression pin: UI cues must stay short, tonal and cleanly decaying.
+
+    The old swoosh was a 0.5 s white-noise whoosh.  These checks fail if
+    that texture - or any long noisy tail - comes back.
+    """
+    print("audio: soft cues (regression)")
+    if A.np is None:
+        print("  [SKIP] numpy unavailable in this environment")
+        return
+    np = A.np
+
+    rng = np.random.default_rng(99)  # independent of the engine's seed
+
+    def tonal_frac(sig, lo: float, hi: float) -> float:
+        spec = np.abs(np.fft.rfft(sig)) ** 2
+        freqs = np.fft.rfftfreq(len(sig), 1.0 / C.SAMPLE_RATE)
+        band = (freqs >= lo) & (freqs <= hi)
+        return float(spec[band].sum() / spec.sum())
+
+    blip = A._sfx_blip(rng)
+    n30 = len(blip) * 3 // 10
+    early = float((blip[:n30] ** 2).sum())
+    late = float((blip[-n30:] ** 2).sum())
+    blip_tonal = tonal_frac(blip, 600, 1000)
+    check("menu blip is short (<= 0.15 s)",
+          len(blip) / C.SAMPLE_RATE <= 0.15,
+          f"dur={len(blip) / C.SAMPLE_RATE:.3f}s")
+    check("menu blip is tonal, not noise", blip_tonal > 0.5,
+          f"tonal={blip_tonal:.2f}")
+    check("menu blip has no sustained tail", late < 0.1 * early,
+          f"late/early={late / max(early, 1e-12):.4f}")
+
+    cue = A._sfx_gameover(rng)
+    cue_tonal = tonal_frac(cue, 200, 400)
+    check("game-over cue is short (<= 0.55 s)",
+          len(cue) / C.SAMPLE_RATE <= 0.55,
+          f"dur={len(cue) / C.SAMPLE_RATE:.3f}s")
+    check("game-over cue is tonal, not noise", cue_tonal > 0.5,
+          f"tonal={cue_tonal:.2f}")
 
 
 def _is_greenish(c) -> bool:
@@ -442,16 +486,16 @@ def test_skins() -> None:
 
     # An affordable unowned skin auto-buys on landing.
     g.profile["coins"] = 60
-    swooshes = []
-    g.audio.play_swoosh = lambda: swooshes.append(True)
+    blips = []
+    g.audio.play_blip = lambda: blips.append(True)
     g._cycle_skin(1)
     check("affordable skin auto-buys",
           g.profile["skin"] == "shadow" and "shadow" in g.profile["owned"],
           f"skin={g.profile['skin']}")
     check("purchase deducts coins", g.profile["coins"] == 35,
           f"coins={g.profile['coins']}")
-    check("purchase plays the swoosh", len(swooshes) == 1,
-          f"swooshes={len(swooshes)}")
+    check("purchase plays the menu blip", len(blips) == 1,
+          f"blips={len(blips)}")
 
     # The bird frames must be repainted with the skin's palette.
     body = g.bird_frames[1].get_at((6, 5))[:3]
@@ -539,6 +583,7 @@ def main() -> int:
         g2 = make_game()
         test_pause_and_mute(g2)
         test_audio_assets(g2)
+        test_soft_cues()
         g3 = make_game()
         test_rendering(g3)
         test_difficulty_modes()
