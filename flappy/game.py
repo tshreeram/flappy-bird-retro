@@ -200,16 +200,19 @@ class Game:
             skins.resolve_palette(self.profile))
 
     def _cycle_skin(self, direction: int) -> None:
-        """Cycle the bird skin from the menu; auto-buy when affordable."""
+        """Preview the next skin; unowned ones auto-buy when affordable.
+
+        An unaffordable skin stays selected as a cosmetic preview with a
+        NEED notice; validate_profile drops unowned selections on reload.
+        """
         new_id = skins.cycle_skin(self.profile, direction)
         if new_id not in self.profile["owned"]:
-            if not skins.can_afford(self.profile, new_id):
-                skins.cycle_skin(self.profile, -direction)   # revert
+            if skins.can_afford(self.profile, new_id):
+                skins.buy(self.profile, new_id)
+            else:
                 cost = skins.get_skin(new_id)["cost"]
                 self.skin_notice = f"NEED {cost} COINS"
                 self.skin_notice_t = self.time + 1.2
-                return
-            skins.buy(self.profile, new_id)
         self._apply_skin()
         self._save_profile()
         self.audio.play_swoosh()
@@ -370,13 +373,16 @@ class Game:
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        skin_name = skins.get_skin(self.profile["skin"])["name"]
+        skin = skins.get_skin(self.profile["skin"])
+        skin_label = f"SKIN: {skin['name']}"
+        if self.profile["skin"] not in self.profile["owned"]:
+            skin_label += f" ({skin['cost']})"
         art.draw_text(self.canvas,
                       f"BEST {self.best}   COINS {self.profile['coins']}", 1,
                       (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
                       (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, f"SKIN: {skin_name}", 1,
+        art.draw_text(self.canvas, skin_label, 1,
                       (C.VIRT_W / 2, 164), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if self.skin_notice:
             art.draw_text(self.canvas, self.skin_notice, 1,

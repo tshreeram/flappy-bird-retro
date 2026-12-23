@@ -372,24 +372,86 @@ def test_coin_visible() -> None:
     check("coin sprite renders in-world", found)
 
 
+def _skin_line_whites(surface) -> set:
+    """White text pixels of the menu SKIN line band (y 158..169)."""
+    return {(x, y) for x in range(C.VIRT_W) for y in range(158, 170)
+            if surface.get_at((x, y))[:3] == art.TEXT_WHITE}
+
+
+def _check_skin_line(canvas, text: str, name: str) -> None:
+    """The SKIN line band on ``canvas`` must match ``text`` rendered by the
+    game's own font, pixel for pixel."""
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, text, 1, (C.VIRT_W / 2, 164),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _skin_line_whites(scratch)
+    actual = _skin_line_whites(canvas)
+    check(name, bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+
+
 def test_skins() -> None:
-    print("skins: selection / buying / persistence")
+    print("skins: preview / buying / persistence")
     g = make_game()
     check("default skin is classic", g.profile["skin"] == "classic")
     check("classic is owned", g.profile["owned"] == ["classic"])
 
-    # Shadow costs 25; with 0 coins the selection must revert.
-    g._cycle_skin(1)
-    check("unaffordable skin is skipped", g.profile["skin"] == "classic",
-          f"skin={g.profile['skin']}")
+    # Preview: with 0 coins the unaffordable skin must stay selected,
+    # repaint the bird, and show a NEED notice - no revert.
+    g._handle_key(pygame.K_DOWN)
+    check("unaffordable skin previews without reverting",
+          g.profile["skin"] == "shadow", f"skin={g.profile['skin']}")
+    check("preview does not buy the skin",
+          g.profile["owned"] == ["classic"], f"owned={g.profile['owned']}")
+    body = g.bird_frames[1].get_at((6, 5))[:3]
+    check("preview repaints the bird in skin colours", body == (64, 60, 78),
+          f"colour={body}")
+    check("empty wallet shows a NEED notice",
+          g.skin_notice == "NEED 25 COINS", f"notice={g.skin_notice!r}")
 
+    g.time = 0.0
+    g.draw()  # the notice is still active - it must actually render
+    reds = sum(1 for bx in range(34, 110) for by in range(170, 179)
+               if g.canvas.get_at((bx, by))[:3] == art.TEXT_RED)
+    check("NEED notice renders on menu", reds > 20, f"red pixels={reds}")
+
+    # The SKIN line must show the cost marker while the skin is unowned.
+    _check_skin_line(g.canvas, "SKIN: SHADOW (25)",
+                     "unowned SKIN line shows cost marker")
+
+    # Persistence: the previewed unowned skin is written to the save file,
+    # but validate_profile drops unowned selections on load.
+    g._save_profile()
+    import json
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("previewed skin written to save file",
+          saved.get("skin") == "shadow" and saved.get("owned") == ["classic"],
+          f"file={saved}")
+    g2 = Game()  # same temp save file still pointed at by make_game()
+    check("unowned selection resets on reload", g2.profile["skin"] == "classic",
+          f"skin={g2.profile['skin']}")
+
+    # Back onto an owned skin: plain preview, no cost marker.
+    g._cycle_skin(-1)
+    check("owned skin previews plainly", g.profile["skin"] == "classic",
+          f"skin={g.profile['skin']}")
+    g.time = 0.0
+    g.draw()
+    _check_skin_line(g.canvas, "SKIN: CLASSIC",
+                     "owned SKIN line shows no cost")
+
+    # An affordable unowned skin auto-buys on landing.
     g.profile["coins"] = 60
+    swooshes = []
+    g.audio.play_swoosh = lambda: swooshes.append(True)
     g._cycle_skin(1)
     check("affordable skin auto-buys",
           g.profile["skin"] == "shadow" and "shadow" in g.profile["owned"],
           f"skin={g.profile['skin']}")
     check("purchase deducts coins", g.profile["coins"] == 35,
           f"coins={g.profile['coins']}")
+    check("purchase plays the swoosh", len(swooshes) == 1,
+          f"swooshes={len(swooshes)}")
 
     # The bird frames must be repainted with the skin's palette.
     body = g.bird_frames[1].get_at((6, 5))[:3]
@@ -397,26 +459,13 @@ def test_skins() -> None:
           f"colour={body}")
 
     g._save_profile()
-    import json
     saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
     check("skin persisted",
           saved.get("skin") == "shadow" and saved.get("owned") == ["classic", "shadow"],
           f"file={saved}")
-    g2 = Game()  # same temp save file still pointed at by make_game()
-    check("skin restored on load", g2.profile["skin"] == "shadow")
+    g3 = Game()  # same temp save file still pointed at by make_game()
+    check("skin restored on load", g3.profile["skin"] == "shadow")
     g.draw()  # menu renders the SKIN line without crashing
-
-    # Regression: with an empty wallet, cycling must give visible feedback.
-    g3 = make_game()
-    assert g3.profile["coins"] == 0
-    g3._handle_key(pygame.K_DOWN)
-    check("empty wallet shows a NEED notice",
-          getattr(g3, "skin_notice", "") == "NEED 25 COINS",
-          f"notice={getattr(g3, 'skin_notice', None)!r}")
-    g3.draw()  # the notice is still active - it must actually render
-    reds = sum(1 for bx in range(34, 110) for by in range(170, 179)
-               if g3.canvas.get_at((bx, by))[:3] == art.TEXT_RED)
-    check("NEED notice renders on menu", reds > 20, f"red pixels={reds}")
 
 
 def test_music_chill() -> None:
