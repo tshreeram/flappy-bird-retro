@@ -22,7 +22,7 @@ from . import art
 from . import constants as C
 from . import skins
 from .audio import AudioEngine
-from .daynight import SkyCycle
+from .daynight import SkyCycle, pick_start_phase
 from .entities import Bird, Ground, PipeManager, Scenery
 from .particles import ParticleSystem
 
@@ -140,7 +140,7 @@ class Game:
         self.bird = Bird()
         self.pipes.reset()
         self.ground = Ground()
-        self.sky_cycle = SkyCycle()
+        self.sky_cycle = SkyCycle(pick_start_phase(self.pipes.rng))
         self.hit_stop = 0.0
         self.shake = 0.0
         self.particles.clear()

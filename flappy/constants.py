@@ -85,6 +85,8 @@ MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
 DAY_NIGHT_PERIOD = 10         # score points per phase
 DAY_NIGHT_BLEND = 1.6         # seconds to ease into a new phase
 DAY_NIGHT_PHASES = ("day", "dusk", "night", "dawn")
+# A run starts on a weighted-random phase; day is the most common start.
+START_PHASE_WEIGHTS = (0.50, 1 / 6, 1 / 6, 1 / 6)
 PHASE_SKY = {                 # PICO-8 palette
     "day":   (41, 173, 255),   # = SKY_COLOR
     "dusk":  (131, 118, 156),

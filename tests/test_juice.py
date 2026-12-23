@@ -117,9 +117,12 @@ def test_death_no_white_flash() -> None:
         for _ in range(24):           # 0.2 s after the death frame
             g.update(C.PHYSICS_STEP)
         g.draw()
+        expected_sky = C.PHASE_SKY[
+            C.DAY_NIGHT_PHASES[g.sky_cycle.start_offset]]
         pixel = tuple(g.canvas.get_at((5, 5))[:3])
         check("sky pixel not washed white after death",
-              pixel == C.SKY_COLOR, f"pixel={pixel} sky={C.SKY_COLOR}")
+              pixel == expected_sky,
+              f"pixel={pixel} sky={expected_sky}")
     finally:
         C.BEST_SCORE_FILE = old_best
 

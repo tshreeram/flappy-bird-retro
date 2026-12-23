@@ -385,6 +385,10 @@ def test_rendering(g: Game) -> None:
     canvas = g.canvas
 
     # --- MENU: sky, ground and title text are drawn -----------------------
+    # Both world resets below must start on "day": the menu-sky check pins
+    # the raw sky colour, and the tint of any other phase would wash the
+    # bird/pipe sprites that later checks compare exactly.
+    g.pipes.rng = random.Random(7)
     g._enter_menu()
     g.update(1 / 120)
     g.draw()
@@ -508,6 +512,7 @@ def test_day_night() -> None:
     check("day restored", cyc.sky == C.SKY_COLOR and cyc.night < 0.01)
 
     g = make_game()
+    g.sky_cycle = SkyCycle()          # deterministic "day" start phase
     g.score = 20
     for _ in range(240):
         g.update(1 / 120)
@@ -516,6 +521,44 @@ def test_day_night() -> None:
     check("night sky rendered on canvas",
           row.count(C.PHASE_SKY["night"]) >= len(row) - 1,
           f"row={set(row)}")
+
+
+def test_day_night_start() -> None:
+    print("day / night: weighted random start")
+    from flappy.daynight import SkyCycle, pick_start_phase
+
+    # --- distribution: day dominates, the rest share the remainder ---------
+    rng = random.Random(4242)
+    counts = dict.fromkeys(C.DAY_NIGHT_PHASES, 0)
+    n = 2000
+    for _ in range(n):
+        counts[pick_start_phase(rng)] += 1
+    frac = {p: counts[p] / n for p in C.DAY_NIGHT_PHASES}
+    check("day starts at about half of all runs", frac["day"] >= 0.45,
+          f"frac={frac}")
+    for p in ("dusk", "night", "dawn"):
+        check(f"{p} starts at about a sixth of runs", 0.08 <= frac[p] <= 0.28,
+              f"{p} frac={frac[p]}")
+
+    # --- a fresh world starts on the drawn phase ---------------------------
+    g = make_game()
+    g.pipes.rng = random.Random(1234)     # first draw lands on "dawn"
+    g._reset_world()
+    check("world start offset follows the draw",
+          g.sky_cycle.start_offset == 3, f"offset={g.sky_cycle.start_offset}")
+    check("start phase matches pick_start_phase",
+          C.DAY_NIGHT_PHASES[g.sky_cycle.start_offset]
+          == pick_start_phase(random.Random(1234)))
+
+    # --- the cycle continues from the start phase --------------------------
+    cyc = SkyCycle("night")
+    check("night start offset is 2", cyc.start_offset == 2)
+    cyc.update(10.0, 10)
+    check("phase advances one step from the start", cyc._phase == "dawn",
+          f"phase={cyc._phase}")
+    cyc.update(10.0, 40)
+    check("phase wraps back through the cycle", cyc._phase == "night",
+          f"phase={cyc._phase}")
 
 
 def test_juice() -> None:
@@ -740,6 +783,7 @@ def main() -> int:
         test_rendering(g3)
         test_difficulty_modes()
         test_day_night()
+        test_day_night_start()
         test_juice()
         test_coin_visible()
         test_skins()
