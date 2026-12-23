@@ -1,7 +1,9 @@
-"""Headless tests for the particle system (:mod:`flappy.particles`).
+"""Headless tests for the particle system (:mod:`flappy.particles`) and
+the Game-level death frame (:mod:`flappy.game`).
 
 Exercises spawning, expiry, the particle cap, pixel-level drawing on a
-non-alpha surface, the three burst presets and clearing.  Runs standalone
+non-alpha surface, the three burst presets, clearing, and that the sky
+pixel is not washed white in the frames after a death.  Runs standalone
 with the SDL dummy video/audio drivers:
 
     python tests/test_juice.py
@@ -9,7 +11,9 @@ with the SDL dummy video/audio drivers:
 from __future__ import annotations
 
 import os
+import random
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -20,6 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 import pygame  # noqa: E402
 
+from flappy import constants as C  # noqa: E402
+from flappy.game import Game, State  # noqa: E402
 from flappy.particles import MAX_PARTICLES, ParticleSystem  # noqa: E402
 
 FAILURES: list[str] = []
@@ -93,6 +99,31 @@ def test_clear() -> None:
     check("clear empties the system", ps.count == 0, f"count={ps.count}")
 
 
+def test_death_no_white_flash() -> None:
+    print("death frame keeps the sky (no white flash)")
+    tmp = Path(tempfile.mkdtemp(prefix="flappy_juice_"))
+    old_best = C.BEST_SCORE_FILE
+    C.BEST_SCORE_FILE = tmp / "best_score.json"
+    try:
+        g = Game()
+        g.pipes.rng = random.Random(1234)
+        g.action()            # MENU -> READY
+        g.action()            # READY -> PLAYING
+        g.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 0.5
+        g.bird.vy = 200.0
+        g.update(C.PHYSICS_STEP)      # ground hit -> DYING
+        check("ground hit kills the bird", g.state is State.DYING,
+              f"state={g.state.name}")
+        for _ in range(24):           # 0.2 s after the death frame
+            g.update(C.PHYSICS_STEP)
+        g.draw()
+        pixel = tuple(g.canvas.get_at((5, 5))[:3])
+        check("sky pixel not washed white after death",
+              pixel == C.SKY_COLOR, f"pixel={pixel} sky={C.SKY_COLOR}")
+    finally:
+        C.BEST_SCORE_FILE = old_best
+
+
 def main() -> int:
     pygame.display.init()
     try:
@@ -101,6 +132,7 @@ def main() -> int:
         test_draw()
         test_bursts()
         test_clear()
+        test_death_no_white_flash()
     finally:
         pygame.quit()
 

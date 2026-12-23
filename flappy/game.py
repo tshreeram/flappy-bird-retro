@@ -91,7 +91,6 @@ class Game:
         self.time = 0.0
         self.score = 0
         self.new_best = False
-        self.flash = 0.0            # white death flash (0..1)
         self.death_timer = 0.0
         self.panel_t = 0.0          # game-over panel slide-in progress
         self.sky_cycle = SkyCycle()
@@ -143,7 +142,6 @@ class Game:
         self.particles.clear()
         self.score = 0
         self.new_best = False
-        self.flash = 0.0
         self.death_timer = 0.0
         self.panel_t = 0.0
 
@@ -170,7 +168,6 @@ class Game:
     def _die(self) -> None:
         self.state = State.DYING
         self.death_timer = 0.5
-        self.flash = 1.0
         self.hit_stop = C.HIT_STOP_TIME
         self.shake = C.SHAKE_TIME
         self.particles.burst_feathers(self.bird.x, self.bird.y)
@@ -278,7 +275,6 @@ class Game:
             self.hit_stop = max(0.0, self.hit_stop - dt)
             return
         self.time += dt
-        self.flash = max(0.0, self.flash - dt * 3.0)
         self.sky_cycle.update(dt, self.score)
         self.particles.update(dt)
         if self.skin_notice and self.time >= self.skin_notice_t:
@@ -498,11 +494,6 @@ class Game:
         elif self.state is State.GAME_OVER:
             self._draw_score_hud()
             self._draw_game_over()
-
-        if self.flash > 0:
-            flash = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
-            flash.fill((255, 255, 255, int(255 * self.flash)))
-            c.blit(flash, (0, 0))
 
         if self.paused:
             self._draw_pause_overlay()
