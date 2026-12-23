@@ -345,6 +345,19 @@ def test_juice() -> None:
     check("restart clears particles", g.particles.count == 0)
 
 
+def test_coin_visible() -> None:
+    print("coin visibility (regression: in-world sprite)")
+    g = make_game()
+    start_playing(g)
+    g.pipes.coins.append(Coin(84.0, 100.0))
+    g.update(1 / 120)
+    g.draw()
+    coin_px = (art.COIN, art.COIN_RIM, art.COIN_SHINE)
+    found = any(g.canvas.get_at((xx, yy))[:3] in coin_px
+                for yy in range(96, 105) for xx in range(80, 89))
+    check("coin sprite renders in-world", found)
+
+
 def test_skins() -> None:
     print("skins: selection / buying / persistence")
     g = make_game()
@@ -378,6 +391,38 @@ def test_skins() -> None:
     g2 = Game()  # same temp save file still pointed at by make_game()
     check("skin restored on load", g2.profile["skin"] == "shadow")
     g.draw()  # menu renders the SKIN line without crashing
+
+    # Regression: with an empty wallet, cycling must give visible feedback.
+    g3 = make_game()
+    assert g3.profile["coins"] == 0
+    g3._handle_key(pygame.K_DOWN)
+    check("empty wallet shows a NEED notice",
+          getattr(g3, "skin_notice", "") == "NEED 25 COINS",
+          f"notice={getattr(g3, 'skin_notice', None)!r}")
+    g3.time = 5.0
+    g3.draw()  # notice line renders without crashing
+
+
+def test_music_chill() -> None:
+    print("music: calm mix (regression)")
+    g = make_game()
+    data = g.audio._music_data
+    if data is None:
+        check("music available", False)
+        return
+    import array
+    import io
+    import wave
+    with wave.open(io.BytesIO(data)) as w:
+        raw = w.readframes(w.getnframes())
+    samples = array.array("h")
+    samples.frombytes(raw)
+    peak = max(abs(s) for s in samples)
+    rms = (sum(s * s for s in samples) / len(samples)) ** 0.5
+    # The irritating mix was dense and loud: rms 1636, peak/rms 6.6.
+    # A chill arrangement is sparser (higher crest factor) and quieter.
+    check("music is a calm mix", rms < 1250 and peak / rms > 7.0,
+          f"rms={rms:.0f} crest={peak / rms:.2f}")
 
 
 def test_bot_plays() -> None:
@@ -434,7 +479,9 @@ def main() -> int:
         test_difficulty_modes()
         test_day_night()
         test_juice()
+        test_coin_visible()
         test_skins()
+        test_music_chill()
         test_bot_plays()
     finally:
         pygame.quit()
