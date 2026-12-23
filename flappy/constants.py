@@ -60,7 +60,21 @@ PIPE_GAP = 52.0             # vertical opening between the pipe caps
 PIPE_GAP_MARGIN = 24.0      # keep the gap away from the sky / ground edges
 FIRST_PIPE_X = 136.0        # pipe position on the "Get Ready" screen; placed
                             # far enough right to give ~0.8 s of reaction time
-                            # after the first tap (pipe slides in from the edge)
+                            # -------------------------------------------------------------- difficulty --
+# Presets scale pipe speed and gap size with the run's score.  ``speed0`` /
+# ``gap0`` are the values at score 0; ``speed_ramp`` / ``gap_ramp`` are the
+# per-point changes, clamped by the ``*_max`` / ``*_min`` bounds.
+DIFFICULTIES = {
+    "chill":  {"speed0": 66.0, "speed_max": 100.0, "gap0": 58.0,
+               "gap_min": 46.0, "speed_ramp": 0.8, "gap_ramp": 0.35},
+    "normal": {"speed0": PIPE_SPEED, "speed_max": 118.0, "gap0": PIPE_GAP,
+               "gap_min": 40.0, "speed_ramp": 1.2, "gap_ramp": 0.5},
+    "insane": {"speed0": 92.0, "speed_max": 150.0, "gap0": 46.0,
+               "gap_min": 34.0, "speed_ramp": 1.8, "gap_ramp": 0.7},
+}
+DIFFICULTY_ORDER = ("chill", "normal", "insane")
+DEFAULT_DIFFICULTY = "normal"
+MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
 
 # --------------------------------------------------------------- parallax --
 SKYLINE_SPEED_FACTOR = 0.30   # distant city scroll factor

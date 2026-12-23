@@ -233,6 +233,52 @@ def test_rendering(g: Game) -> None:
           f"row0={row0} row1={row1}")
 
 
+def test_difficulty_modes() -> None:
+    print("difficulty modes")
+    g = make_game()
+    check("default mode is normal", g.mode == "normal")
+    check("baseline gap at score 0", g.pipes.gap == C.PIPE_GAP)
+    check("baseline speed at score 0", g.pipes.speed == C.PIPE_SPEED)
+
+    g._handle_key(pygame.K_RIGHT)
+    check("arrow cycles to insane", g.mode == "insane")
+    d = C.DIFFICULTIES["insane"]
+    check("insane preset applied",
+          g.pipes.gap == d["gap0"] and g.pipes.speed == d["speed0"])
+    g._handle_key(pygame.K_RIGHT)
+    check("mode wraps forward", g.mode == "chill")
+    g._handle_key(pygame.K_LEFT)
+    check("mode wraps backward", g.mode == "insane")
+
+    import json
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("mode persisted", saved.get("mode") == "insane")
+
+    g._enter_ready()
+    check("first pipe uses mode gap",
+          g.pipes.pairs[0].gap == C.DIFFICULTIES["insane"]["gap0"])
+
+    # The ramp rises with score and clamps at the preset bounds.
+    g.pipes.set_difficulty("normal")
+    g.pipes.update(0.0, 10)
+    check("ramp raises speed with score", g.pipes.speed == 78.0 + 1.2 * 10)
+    check("ramp narrows gap with score", g.pipes.gap == C.PIPE_GAP - 0.5 * 10)
+    g.pipes.update(0.0, 200)
+    check("speed clamped at max",
+          g.pipes.speed == C.DIFFICULTIES["normal"]["speed_max"])
+    check("gap clamped at min",
+          g.pipes.gap == C.DIFFICULTIES["normal"]["gap_min"])
+
+    # Live play feeds the current score into the ramp.
+    g2 = make_game()
+    start_playing(g2)
+    g2.score = 30
+    g2.update(1 / 120)
+    check("live ramp follows score",
+          abs(g2.pipes.speed - (78.0 + 1.2 * 30)) < 0.5,
+          f"speed={g2.pipes.speed}")
+
+
 def test_bot_plays() -> None:
     print("bot play (60 simulated seconds)")
     g = make_game()
@@ -284,6 +330,7 @@ def main() -> int:
         test_audio_assets(g2)
         g3 = make_game()
         test_rendering(g3)
+        test_difficulty_modes()
         test_bot_plays()
     finally:
         pygame.quit()

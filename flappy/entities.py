@@ -95,16 +95,18 @@ class Bird:
 class PipePair:
     """A top + bottom pipe pair with a randomised gap position."""
 
-    def __init__(self, x: float, gap_center: float) -> None:
+    def __init__(self, x: float, gap_center: float,
+                 gap: float | None = None) -> None:
         self.x = x
         self.gap_center = gap_center
+        self.gap = C.PIPE_GAP if gap is None else float(gap)
         self.scored = False
         self._cap_w = int(C.PIPE_W) + 2 * int(C.PIPE_CAP_OVER)
-        self._top = art.make_pipe_top(gap_center - C.PIPE_GAP / 2.0)
-        self._bottom = art.make_pipe_bottom(gap_center + C.PIPE_GAP / 2.0)
+        self._top = art.make_pipe_top(gap_center - self.gap / 2.0)
+        self._bottom = art.make_pipe_bottom(gap_center + self.gap / 2.0)
 
-    def update(self, dt: float) -> None:
-        self.x -= C.PIPE_SPEED * dt
+    def update(self, dt: float, speed: float | None = None) -> None:
+        self.x -= (C.PIPE_SPEED if speed is None else speed) * dt
 
     @property
     def offscreen(self) -> bool:
@@ -113,8 +115,8 @@ class PipePair:
     def body_rects(self) -> List[pygame.Rect]:
         """Collision rectangles (body width only - the caps are forgiving)."""
         x0 = int(round(self.x)) - int(C.PIPE_W // 2)
-        gap_top = int(self.gap_center - C.PIPE_GAP / 2.0)
-        gap_bottom = int(self.gap_center + C.PIPE_GAP / 2.0)
+        gap_top = int(self.gap_center - self.gap / 2.0)
+        gap_bottom = int(self.gap_center + self.gap / 2.0)
         return [
             pygame.Rect(x0, 0, int(C.PIPE_W), gap_top),
             pygame.Rect(x0, gap_bottom, int(C.PIPE_W), C.GROUND_Y - gap_bottom),
@@ -124,22 +126,41 @@ class PipePair:
         bx = int(round(self.x)) - self._cap_w // 2
         surface.blit(self._top, (bx, 0))
         surface.blit(self._bottom,
-                     (bx, int(self.gap_center + C.PIPE_GAP / 2.0)))
+                     (bx, int(self.gap_center + self.gap / 2.0)))
 
 
 class PipeManager:
     """Spawns, scrolls, scores and culls pipe pairs."""
 
-    def __init__(self) -> None:
+    def __init__(self, difficulty: str = C.DEFAULT_DIFFICULTY) -> None:
         self.pairs: List[PipePair] = []
         self.rng = random.Random()
+        self._score = 0
+        self.speed = C.PIPE_SPEED      # current scroll speed, px / s
+        self.gap = C.PIPE_GAP          # current gap size, px
+        self.set_difficulty(difficulty)
+
+    def set_difficulty(self, name: str) -> None:
+        """Select a preset; speed / gap are recomputed on the next update."""
+        self.difficulty = (name if name in C.DIFFICULTIES
+                           else C.DEFAULT_DIFFICULTY)
+        self._apply(self._score)
+
+    def _apply(self, score: int) -> None:
+        d = C.DIFFICULTIES[self.difficulty]
+        self._score = score
+        self.speed = min(d["speed_max"], d["speed0"] + d["speed_ramp"] * score)
+        self.gap = max(d["gap_min"], d["gap0"] - d["gap_ramp"] * score)
 
     def reset(self) -> None:
         self.pairs = []
+        self._score = 0
+        self._apply(0)
 
     def place_first(self) -> None:
         """Put a single stationary pipe pair on the Get-Ready screen."""
-        self.pairs = [PipePair(C.FIRST_PIPE_X, self._random_gap_center())]
+        self.pairs = [PipePair(C.FIRST_PIPE_X, self._random_gap_center(),
+                               self.gap)]
 
     def _random_gap_center(self) -> float:
         lo = C.PIPE_GAP_MARGIN + C.PIPE_GAP / 2.0
@@ -149,13 +170,14 @@ class PipeManager:
     def _spawn_x(self) -> float:
         return C.VIRT_W + int(C.PIPE_CAP_OVER) + 2.0
 
-    def update(self, dt: float) -> None:
+    def update(self, dt: float, score: int = 0) -> None:
+        self._apply(score)
         for pair in self.pairs:
-            pair.update(dt)
+            pair.update(dt, self.speed)
         self.pairs = [p for p in self.pairs if not p.offscreen]
         if not self.pairs or self.pairs[-1].x <= self._spawn_x() - C.PIPE_SPACING:
             self.pairs.append(
-                PipePair(self._spawn_x(), self._random_gap_center())
+                PipePair(self._spawn_x(), self._random_gap_center(), self.gap)
             )
 
     def check_scored(self, bird_x: float) -> int:
@@ -185,8 +207,9 @@ class Ground:
     def __init__(self) -> None:
         self.offset = 0.0
 
-    def update(self, dt: float) -> None:
-        self.offset = (self.offset + C.PIPE_SPEED * dt) % C.GROUND_TILE_W
+    def update(self, dt: float, speed: float | None = None) -> None:
+        sp = C.PIPE_SPEED if speed is None else speed
+        self.offset = (self.offset + sp * dt) % C.GROUND_TILE_W
 
     def draw(self, surface: pygame.Surface, tile: pygame.Surface) -> None:
         w = tile.get_width()
@@ -212,13 +235,14 @@ class Scenery:
         self.skyline_off = 0.0
         self.bush_off = 0.0
 
-    def update(self, dt: float) -> None:
+    def update(self, dt: float, speed: float | None = None) -> None:
+        sp = C.PIPE_SPEED if speed is None else speed
         self.skyline_off = (self.skyline_off
-                            + C.PIPE_SPEED * C.SKYLINE_SPEED_FACTOR * dt) % C.VIRT_W
+                            + sp * C.SKYLINE_SPEED_FACTOR * dt) % C.VIRT_W
         self.bush_off = (self.bush_off
-                         + C.PIPE_SPEED * C.BUSH_SPEED_FACTOR * dt) % C.BUSH_TILE_W
+                          + sp * C.BUSH_SPEED_FACTOR * dt) % C.BUSH_TILE_W
         for cloud in self.clouds:
-            cloud["x"] -= C.PIPE_SPEED * C.CLOUD_SPEED_FACTOR * cloud["factor"] * dt
+            cloud["x"] -= sp * C.CLOUD_SPEED_FACTOR * cloud["factor"] * dt
             if cloud["x"] < -cloud["surf"].get_width():
                 cloud["x"] = float(C.VIRT_W + 4)
                 cloud["y"] = float(random.uniform(8, 84))

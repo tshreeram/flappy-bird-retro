@@ -14,7 +14,7 @@ from __future__ import annotations
 import enum
 import json
 import math
-from typing import Optional
+from typing import Optional, Tuple
 
 import pygame
 
@@ -69,9 +69,12 @@ class Game:
         self.canvas = pygame.Surface((C.VIRT_W, C.VIRT_H))
         self.clock = pygame.time.Clock()
 
+        # --- persistence ---------------------------------------------------
+        self.best, self.mode = self._load_profile()
+
         # --- entities ------------------------------------------------------
         self.bird = Bird()
-        self.pipes = PipeManager()
+        self.pipes = PipeManager(self.mode)
         self.ground = Ground()
         self.scenery = Scenery()
 
@@ -80,7 +83,6 @@ class Game:
         self.paused = False
         self.time = 0.0
         self.score = 0
-        self.best = self._load_best()
         self.new_best = False
         self.flash = 0.0            # white death flash (0..1)
         self.death_timer = 0.0
@@ -91,17 +93,22 @@ class Game:
 
     # ------------------------------------------------------------------ save
 
-    def _load_best(self) -> int:
+    def _load_profile(self) -> Tuple[int, str]:
         try:
             with open(C.BEST_SCORE_FILE, "r", encoding="utf-8") as fh:
-                return int(json.load(fh).get("best", 0))
+                data = json.load(fh)
+            best = int(data.get("best", 0))
+            mode = data.get("mode", C.DEFAULT_DIFFICULTY)
+            if mode not in C.DIFFICULTIES:
+                mode = C.DEFAULT_DIFFICULTY
+            return best, mode
         except (OSError, ValueError, json.JSONDecodeError):
-            return 0
+            return 0, C.DEFAULT_DIFFICULTY
 
-    def _save_best(self) -> None:
+    def _save_profile(self) -> None:
         try:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
-                json.dump({"best": self.best}, fh)
+                json.dump({"best": self.best, "mode": self.mode}, fh)
         except OSError:
             pass
 
@@ -141,11 +148,20 @@ class Game:
         if self.score > self.best:
             self.best = self.score
             self.new_best = True
-            self._save_best()
+            self._save_profile()
 
     def _enter_game_over(self) -> None:
         self.state = State.GAME_OVER
         self.panel_t = 0.0
+        self.audio.play_swoosh()
+
+    def _cycle_mode(self, direction: int) -> None:
+        """Switch the difficulty preset from the menu (wraps both ways)."""
+        order = C.DIFFICULTY_ORDER
+        idx = order.index(self.mode)
+        self.mode = order[(idx + direction) % len(order)]
+        self.pipes.set_difficulty(self.mode)
+        self._save_profile()
         self.audio.play_swoosh()
 
     # ----------------------------------------------------------------- input
@@ -180,6 +196,9 @@ class Game:
                 self.paused = False
         elif key == pygame.K_m:
             self.audio.toggle_mute()
+        elif key in (pygame.K_LEFT, pygame.K_RIGHT) \
+                and self.state is State.MENU:
+            self._cycle_mode(-1 if key == pygame.K_LEFT else 1)
         elif key == pygame.K_r and self.state is State.GAME_OVER:
             self._enter_ready()
 
@@ -213,9 +232,9 @@ class Game:
 
     def _update_playing(self, dt: float) -> None:
         self.bird.update(dt)
-        self.pipes.update(dt)
-        self.ground.update(dt)
-        self.scenery.update(dt)
+        self.pipes.update(dt, self.score)
+        self.ground.update(dt, self.pipes.speed)
+        self.scenery.update(dt, self.pipes.speed)
 
         gained = self.pipes.check_scored(self.bird.x)
         if gained:
@@ -283,14 +302,18 @@ class Game:
         art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, f"BEST {self.best}", 1,
+                      (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
                       (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "ARROWS - MODE", 1,
+                      (C.VIRT_W / 2, 164), art.TEXT_GRAY, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "SPACE OR CLICK - FLAP", 1,
-                      (C.VIRT_W / 2, 166), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                      (C.VIRT_W / 2, 176), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
-                      (C.VIRT_W / 2, 178), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                      (C.VIRT_W / 2, 186), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if int(self.time * 2) % 2 == 0:  # blink
             art.draw_text(self.canvas, "PRESS SPACE OR CLICK", 1,
-                          (C.VIRT_W / 2, 192), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                          (C.VIRT_W / 2, 196), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_ready(self) -> None:
         art.draw_text(self.canvas, "GET READY", 1, (C.VIRT_W / 2, 56),
