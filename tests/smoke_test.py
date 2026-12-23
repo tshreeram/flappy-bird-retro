@@ -171,6 +171,18 @@ def _is_greenish(c) -> bool:
     return c[1] > 120 and c[1] > c[0] + 30 and c[1] > c[2] + 30
 
 
+def _pipe_body_visible(canvas, x: int, y0: int, y1: int) -> bool:
+    """Majority of a pixel spread along the pipe column must be pipe-green.
+
+    A single pixel is not enough: overlay text lines ("GET READY" at y=56,
+    "SPACE / CLICK TO FLAP!" at y=160) and random gap spawns mean any one
+    pixel of the pipe column can legitimately be covered.
+    """
+    ys = list(range(max(0, y0), min(C.VIRT_H, y1), 3))
+    hits = sum(1 for y in ys if _is_greenish(canvas.get_at((x, y))[:3]))
+    return hits >= (len(ys) + 1) // 2
+
+
 def test_rendering(g: Game) -> None:
     """Pixel-level checks standing in for visual inspection."""
     print("rendering")
@@ -196,8 +208,10 @@ def test_rendering(g: Game) -> None:
     x = int(pair.x)
     gap_top = int(pair.gap_center - C.PIPE_GAP / 2)
     gap_bot = int(pair.gap_center + C.PIPE_GAP / 2)
-    check("pipe body above gap", _is_greenish(canvas.get_at((x, gap_top - 15))[:3]))
-    check("pipe body below gap", _is_greenish(canvas.get_at((x, gap_bot + 15))[:3]))
+    check("pipe body above gap",
+          _pipe_body_visible(canvas, x, gap_top - 40, gap_top - 4))
+    check("pipe body below gap",
+          _pipe_body_visible(canvas, x, gap_bot + 4, gap_bot + 40))
     # Sample inside the gap but above the skyline strip (y < 144); a cloud
     # may drift in front, so only require that the pipe is *not* there.
     y_sky = min(max(int(pair.gap_center), gap_top + 4), 135)
