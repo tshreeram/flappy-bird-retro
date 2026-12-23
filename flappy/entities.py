@@ -129,11 +129,30 @@ class PipePair:
                      (bx, int(self.gap_center + self.gap / 2.0)))
 
 
+class Coin:
+    """Collectible coin floating in the middle of a pipe gap."""
+
+    def __init__(self, x: float, y: float) -> None:
+        self.x = x
+        self.y = y
+        self.collected = False
+
+    def collides_with(self, cx: float, cy: float, r: float) -> bool:
+        dx = self.x - cx
+        dy = self.y - cy
+        return dx * dx + dy * dy < (r + C.COIN_R) ** 2
+
+    def draw(self, surface: pygame.Surface, sprite: pygame.Surface) -> None:
+        surface.blit(sprite, (int(self.x) - 4, int(self.y) - 4))
+
+
 class PipeManager:
     """Spawns, scrolls, scores and culls pipe pairs."""
 
     def __init__(self, difficulty: str = C.DEFAULT_DIFFICULTY) -> None:
         self.pairs: List[PipePair] = []
+        self.coins: List[Coin] = []
+        self.coins_spawned = 0
         self.rng = random.Random()
         self._score = 0
         self.speed = C.PIPE_SPEED      # current scroll speed, px / s
@@ -154,6 +173,8 @@ class PipeManager:
 
     def reset(self) -> None:
         self.pairs = []
+        self.coins = []
+        self.coins_spawned = 0
         self._score = 0
         self._apply(0)
 
@@ -175,10 +196,17 @@ class PipeManager:
         for pair in self.pairs:
             pair.update(dt, self.speed)
         self.pairs = [p for p in self.pairs if not p.offscreen]
+        for coin in self.coins:
+            coin.x -= self.speed * dt
+        self.coins = [c for c in self.coins
+                      if not c.collected and c.x > -C.COIN_R]
         if not self.pairs or self.pairs[-1].x <= self._spawn_x() - C.PIPE_SPACING:
-            self.pairs.append(
-                PipePair(self._spawn_x(), self._random_gap_center(), self.gap)
-            )
+            pair = PipePair(self._spawn_x(), self._random_gap_center(),
+                            self.gap)
+            self.pairs.append(pair)
+            if self.rng.random() < C.COIN_CHANCE:
+                self.coins.append(Coin(pair.x, pair.gap_center))
+                self.coins_spawned += 1
 
     def check_scored(self, bird_x: float) -> int:
         """Award one point per pipe pair the bird has passed. Returns count."""

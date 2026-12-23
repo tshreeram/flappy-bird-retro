@@ -58,6 +58,8 @@ PIPE_CAP_H = 13.0           # pipe cap height
 PIPE_CAP_OVER = 3.0         # cap overhang per side (cap is wider than body)
 PIPE_GAP = 52.0             # vertical opening between the pipe caps
 PIPE_GAP_MARGIN = 24.0      # keep the gap away from the sky / ground edges
+COIN_R = 4.0                # collectible coin radius (pickup hitbox)
+COIN_CHANCE = 0.35          # probability a spawned pipe pair carries a coin
 FIRST_PIPE_X = 136.0        # pipe position on the "Get Ready" screen; placed
                             # far enough right to give ~0.8 s of reaction time
                             # -------------------------------------------------------------- difficulty --

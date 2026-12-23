@@ -58,6 +58,10 @@ TEXT_BLACK = (12, 10, 10)
 TEXT_GRAY = (122, 122, 130)
 CLOUD = (241, 242, 243)
 
+COIN = (255, 204, 41)
+COIN_RIM = (160, 110, 10)
+COIN_SHINE = (255, 244, 180)
+
 MEDAL_COLORS: Dict[str, Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = {
     "bronze": ((205, 127, 50), (140, 82, 30)),
     "silver": ((192, 192, 192), (118, 118, 126)),
@@ -156,6 +160,16 @@ def make_moon() -> pygame.Surface:
     pygame.draw.circle(surf, WHITE, (6, 6), 5)
     for cx, cy in ((4, 4), (7, 7), (5, 8)):
         pygame.draw.circle(surf, (214, 216, 222), (cx, cy), 1)
+    return surf
+
+
+def make_coin() -> pygame.Surface:
+    """Small pixel-art coin with a rim and shine (transparent background)."""
+    surf = pygame.Surface((8, 8), pygame.SRCALPHA)
+    pygame.draw.circle(surf, COIN_RIM, (4, 4), 4)
+    pygame.draw.circle(surf, COIN, (4, 4), 3)
+    surf.set_at((3, 3), COIN_SHINE)
+    surf.set_at((3, 2), COIN_SHINE)
     return surf
 
 

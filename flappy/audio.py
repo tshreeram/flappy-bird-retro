@@ -165,6 +165,18 @@ def _sfx_hit(rng: "np.Generator") -> "np.ndarray":
     return out
 
 
+def _sfx_coin(rng: "np.Generator") -> "np.ndarray":
+    """Bright pickup chime: three-note rising arpeggio (C6 E6 G6)."""
+    out = np.zeros(int(0.3 * C.SAMPLE_RATE))
+    for i, freq in enumerate((1046.5, 1318.51, 1567.98)):
+        n = int(0.09 * C.SAMPLE_RATE)
+        seg = _osc("pulse25", _phase(freq, 0.09)) * _pluck(n, 10.0) * 0.5
+        s = int(i * 0.07 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
+
+
 def _sfx_swoosh(rng: "np.Generator") -> "np.ndarray":
     """Filtered noise swoosh used when the game-over panel appears.
 
@@ -278,6 +290,7 @@ class AudioEngine:
                 "score": _sfx_score,
                 "hit": _sfx_hit,
                 "swoosh": _sfx_swoosh,
+                "coin": _sfx_coin,
             }
             for name, build in builders.items():
                 self._sfx[name] = _make_sound(build(rng))
@@ -321,6 +334,9 @@ class AudioEngine:
 
     def play_swoosh(self) -> None:
         self.play("swoosh")
+
+    def play_coin(self) -> None:
+        self.play("coin")
 
     def start_music(self) -> None:
         """Start the chiptune background loop (infinite, seamless)."""

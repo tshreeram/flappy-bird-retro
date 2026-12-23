@@ -53,6 +53,7 @@ class Game:
         self.bird_frames = art.make_bird_frames()
         self.stars = art.make_stars()
         self.moon = art.make_moon()
+        self.coin_sprite = art.make_coin()
         self._tint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self.skyline = art.make_skyline()
         self.bushes = art.make_bushes()
@@ -73,7 +74,7 @@ class Game:
         self.clock = pygame.time.Clock()
 
         # --- persistence ---------------------------------------------------
-        self.best, self.mode = self._load_profile()
+        self.best, self.mode, self.coins = self._load_profile()
 
         # --- entities ------------------------------------------------------
         self.bird = Bird()
@@ -97,7 +98,7 @@ class Game:
 
     # ------------------------------------------------------------------ save
 
-    def _load_profile(self) -> Tuple[int, str]:
+    def _load_profile(self) -> Tuple[int, str, int]:
         try:
             with open(C.BEST_SCORE_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -105,14 +106,16 @@ class Game:
             mode = data.get("mode", C.DEFAULT_DIFFICULTY)
             if mode not in C.DIFFICULTIES:
                 mode = C.DEFAULT_DIFFICULTY
-            return best, mode
+            coins = max(0, int(data.get("coins", 0)))
+            return best, mode, coins
         except (OSError, ValueError, json.JSONDecodeError):
-            return 0, C.DEFAULT_DIFFICULTY
+            return 0, C.DEFAULT_DIFFICULTY, 0
 
     def _save_profile(self) -> None:
         try:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
-                json.dump({"best": self.best, "mode": self.mode}, fh)
+                json.dump({"best": self.best, "mode": self.mode,
+                           "coins": self.coins}, fh)
         except OSError:
             pass
 
@@ -247,6 +250,13 @@ class Game:
             self.score += gained
             self.audio.play_score()
 
+        for coin in self.pipes.coins:
+            if not coin.collected and coin.collides_with(*self.bird.hitbox):
+                coin.collected = True
+                self.coins += 1
+                self._save_profile()
+                self.audio.play_coin()
+
         # Ground collision.
         if self.bird.y + C.BIRD_HITBOX_R >= C.GROUND_Y:
             self.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R
@@ -330,6 +340,9 @@ class Game:
     def _draw_score_hud(self) -> None:
         art.draw_text(self.canvas, str(self.score), 2, (C.VIRT_W / 2, 22),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        self.canvas.blit(self.coin_sprite, (C.VIRT_W - 30, 6))
+        art.draw_text(self.canvas, str(self.coins), 1,
+                      (C.VIRT_W - 12, 10), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_game_over(self) -> None:
         offset = int((1.0 - _ease_out_cubic(self.panel_t)) * -160)
