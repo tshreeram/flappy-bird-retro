@@ -98,6 +98,8 @@ class Game:
         self.hit_stop = 0.0         # death freeze-frame remaining (s)
         self.shake = 0.0            # death screen-shake remaining (s)
         self.particles = ParticleSystem()
+        self.skin_notice = ""       # transient "NEED n COINS" rejection
+        self.skin_notice_t = 0.0    # when the notice expires
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
@@ -203,6 +205,9 @@ class Game:
         if new_id not in self.profile["owned"]:
             if not skins.can_afford(self.profile, new_id):
                 skins.cycle_skin(self.profile, -direction)   # revert
+                cost = skins.get_skin(new_id)["cost"]
+                self.skin_notice = f"NEED {cost} COINS"
+                self.skin_notice_t = self.time + 1.2
                 return
             skins.buy(self.profile, new_id)
         self._apply_skin()
@@ -273,6 +278,8 @@ class Game:
         self.flash = max(0.0, self.flash - dt * 3.0)
         self.sky_cycle.update(dt, self.score)
         self.particles.update(dt)
+        if self.skin_notice and self.time >= self.skin_notice_t:
+            self.skin_notice = ""
 
         if self.state in (State.MENU, State.READY):
             # Bird hovers in place; nothing else moves.
@@ -363,15 +370,22 @@ class Game:
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, f"BEST {self.best}", 1,
+        skin_name = skins.get_skin(self.profile["skin"])["name"]
+        art.draw_text(self.canvas,
+                      f"BEST {self.best}   COINS {self.profile['coins']}", 1,
                       (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
                       (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        skin_name = skins.get_skin(self.profile["skin"])["name"]
         art.draw_text(self.canvas, f"SKIN: {skin_name}", 1,
                       (C.VIRT_W / 2, 164), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
-                      (C.VIRT_W / 2, 174), art.TEXT_GRAY, art.TEXT_BLACK, 1)
+        if self.skin_notice:
+            art.draw_text(self.canvas, self.skin_notice, 1,
+                          (C.VIRT_W / 2, 174), art.TEXT_RED,
+                          art.TEXT_BLACK, 1)
+        else:
+            art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
+                          (C.VIRT_W / 2, 174), art.TEXT_GRAY,
+                          art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
                       (C.VIRT_W / 2, 184), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if int(self.time * 2) % 2 == 0:  # blink
@@ -457,6 +471,9 @@ class Game:
                           State.GAME_OVER):
             for pair in self.pipes.pairs:
                 pair.draw(c)
+            for coin in self.pipes.coins:
+                if not coin.collected:
+                    coin.draw(c, self.coin_sprite)
 
         self.ground.draw(c, self.ground_tile)
         self._draw_bird()

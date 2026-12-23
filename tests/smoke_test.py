@@ -399,8 +399,10 @@ def test_skins() -> None:
     check("empty wallet shows a NEED notice",
           getattr(g3, "skin_notice", "") == "NEED 25 COINS",
           f"notice={getattr(g3, 'skin_notice', None)!r}")
-    g3.time = 5.0
-    g3.draw()  # notice line renders without crashing
+    g3.draw()  # the notice is still active - it must actually render
+    reds = sum(1 for bx in range(34, 110) for by in range(170, 179)
+               if g3.canvas.get_at((bx, by))[:3] == art.TEXT_RED)
+    check("NEED notice renders on menu", reds > 20, f"red pixels={reds}")
 
 
 def test_music_chill() -> None:
