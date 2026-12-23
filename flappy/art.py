@@ -135,10 +135,27 @@ def make_bird_frames() -> List[pygame.Surface]:
 # Environment
 # --------------------------------------------------------------------------
 
-def make_sky() -> pygame.Surface:
-    """Flat retro sky (the parallax layers provide the depth)."""
-    surf = pygame.Surface((C.VIRT_W, C.VIRT_H))
-    surf.fill(C.SKY_COLOR)
+def make_stars() -> pygame.Surface:
+    """Sparse pixel-star field for the night sky (transparent background)."""
+    surf = pygame.Surface((C.VIRT_W, 100), pygame.SRCALPHA)
+    rng = random.Random(99)
+    for _ in range(28):
+        x = rng.randint(2, C.VIRT_W - 3)
+        y = rng.randint(2, 96)
+        colour = WHITE if rng.random() < 0.8 else (255, 236, 39)
+        surf.set_at((x, y), colour)
+        if rng.random() < 0.25:          # a few brighter 2px stars
+            surf.set_at((x + 1, y), colour)
+            surf.set_at((x, y + 1), colour)
+    return surf
+
+
+def make_moon() -> pygame.Surface:
+    """Small pixel-art full moon with craters (transparent background)."""
+    surf = pygame.Surface((12, 12), pygame.SRCALPHA)
+    pygame.draw.circle(surf, WHITE, (6, 6), 5)
+    for cx, cy in ((4, 4), (7, 7), (5, 8)):
+        pygame.draw.circle(surf, (214, 216, 222), (cx, cy), 1)
     return surf
 
 

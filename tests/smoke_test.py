@@ -279,6 +279,36 @@ def test_difficulty_modes() -> None:
           f"speed={g2.pipes.speed}")
 
 
+def test_day_night() -> None:
+    print("day / night cycle")
+    from flappy.daynight import SkyCycle, phase_for_score
+    check("phase advances every 10 points",
+          phase_for_score(9) == "day" and phase_for_score(10) == "dusk"
+          and phase_for_score(20) == "night" and phase_for_score(30) == "dawn"
+          and phase_for_score(40) == "day")
+    cyc = SkyCycle()
+    cyc.update(1 / 120, 0)
+    check("day sky is the baseline colour", cyc.sky == C.SKY_COLOR)
+    check("day has no tint", cyc.tint_alpha == 0)
+    cyc.update(10.0, 20)
+    check("night sky converges", cyc.sky == C.PHASE_SKY["night"],
+          f"sky={cyc.sky}")
+    check("stars fully visible at night", cyc.night > 0.99)
+    check("night tint applied", cyc.tint_alpha == C.PHASE_TINT["night"][1])
+    cyc.update(10.0, 0)
+    check("day restored", cyc.sky == C.SKY_COLOR and cyc.night < 0.01)
+
+    g = make_game()
+    g.score = 20
+    for _ in range(240):
+        g.update(1 / 120)
+    g.draw()
+    row = [g.canvas.get_at((x, 5))[:3] for x in range(10, 134, 4)]
+    check("night sky rendered on canvas",
+          row.count(C.PHASE_SKY["night"]) >= len(row) - 1,
+          f"row={set(row)}")
+
+
 def test_bot_plays() -> None:
     print("bot play (60 simulated seconds)")
     g = make_game()
@@ -331,6 +361,7 @@ def main() -> int:
         g3 = make_game()
         test_rendering(g3)
         test_difficulty_modes()
+        test_day_night()
         test_bot_plays()
     finally:
         pygame.quit()

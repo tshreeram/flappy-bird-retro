@@ -21,6 +21,7 @@ import pygame
 from . import art
 from . import constants as C
 from .audio import AudioEngine
+from .daynight import SkyCycle
 from .entities import Bird, Ground, PipeManager, Scenery
 
 
@@ -50,7 +51,9 @@ class Game:
 
         # --- presentation assets (all procedural, generated once) ----------
         self.bird_frames = art.make_bird_frames()
-        self.sky = art.make_sky()
+        self.stars = art.make_stars()
+        self.moon = art.make_moon()
+        self._tint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self.skyline = art.make_skyline()
         self.bushes = art.make_bushes()
         self.ground_tile = art.make_ground_tile()
@@ -87,6 +90,7 @@ class Game:
         self.flash = 0.0            # white death flash (0..1)
         self.death_timer = 0.0
         self.panel_t = 0.0          # game-over panel slide-in progress
+        self.sky_cycle = SkyCycle()
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
@@ -118,6 +122,7 @@ class Game:
         self.bird = Bird()
         self.pipes.reset()
         self.ground = Ground()
+        self.sky_cycle = SkyCycle()
         self.score = 0
         self.new_best = False
         self.flash = 0.0
@@ -219,6 +224,7 @@ class Game:
             return
         self.time += dt
         self.flash = max(0.0, self.flash - dt * 3.0)
+        self.sky_cycle.update(dt, self.score)
 
         if self.state in (State.MENU, State.READY):
             # Bird hovers in place; nothing else moves.
@@ -379,7 +385,12 @@ class Game:
 
     def draw(self) -> None:
         c = self.canvas
-        c.blit(self.sky, (0, 0))
+        c.fill(self.sky_cycle.sky)
+        if self.sky_cycle.night > 0.01:
+            self.stars.set_alpha(int(255 * self.sky_cycle.night))
+            c.blit(self.stars, (0, 0))
+            self.moon.set_alpha(int(255 * self.sky_cycle.night))
+            c.blit(self.moon, C.MOON_POS)
         self.scenery.draw(c, self.skyline, self.bushes)
 
         if self.state in (State.READY, State.PLAYING, State.DYING,
@@ -389,6 +400,10 @@ class Game:
 
         self.ground.draw(c, self.ground_tile)
         self._draw_bird()
+
+        if self.sky_cycle.tint_alpha > 0:
+            self._tint.fill((*self.sky_cycle.tint, self.sky_cycle.tint_alpha))
+            c.blit(self._tint, (0, 0))
 
         if self.state is State.MENU:
             self._draw_menu()

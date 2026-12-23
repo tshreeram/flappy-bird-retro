@@ -76,6 +76,25 @@ DIFFICULTY_ORDER = ("chill", "normal", "insane")
 DEFAULT_DIFFICULTY = "normal"
 MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
 
+# --------------------------------------------------------------- day/night --
+# The sky advances through DAY_NIGHT_PHASES every DAY_NIGHT_PERIOD points.
+DAY_NIGHT_PERIOD = 10         # score points per phase
+DAY_NIGHT_BLEND = 1.6         # seconds to ease into a new phase
+DAY_NIGHT_PHASES = ("day", "dusk", "night", "dawn")
+PHASE_SKY = {                 # PICO-8 palette
+    "day":   (41, 173, 255),   # = SKY_COLOR
+    "dusk":  (131, 118, 156),
+    "night": (29, 43, 83),
+    "dawn":  (255, 204, 170),
+}
+PHASE_TINT = {                # (rgb, alpha) wash over the whole world
+    "day":   ((0, 0, 0), 0),
+    "dusk":  ((131, 118, 156), 45),
+    "night": ((29, 43, 83), 95),
+    "dawn":  ((255, 204, 170), 30),
+}
+MOON_POS = (118, 18)          # top-right anchor for the night moon sprite
+
 # --------------------------------------------------------------- parallax --
 SKYLINE_SPEED_FACTOR = 0.30   # distant city scroll factor
 BUSH_SPEED_FACTOR = 0.60      # foreground bushes scroll factor
