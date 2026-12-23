@@ -111,27 +111,33 @@ def _apply_wing(rows: List[str], r0: int, c0: int, c1: int) -> List[str]:
     return ["".join(r) for r in out]
 
 
-def _sprite(rows: List[str]) -> pygame.Surface:
+def _sprite(rows: List[str],
+            palette: Optional[Dict[str, Tuple[int, int, int]]] = None
+            ) -> pygame.Surface:
     """Build a transparent surface from an ASCII pixel map."""
+    pal = _BIRD_PALETTE if palette is None else palette
     surf = pygame.Surface((C.BIRD_W, C.BIRD_H), pygame.SRCALPHA)
     for y, row in enumerate(rows[: C.BIRD_H]):
         for x, ch in enumerate(row.ljust(C.BIRD_W, ".")[: C.BIRD_W]):
-            colour = _BIRD_PALETTE.get(ch)
+            colour = pal.get(ch)
             if colour is not None:
                 surf.set_at((x, y), colour)
     return surf
 
 
-def make_bird_frames() -> List[pygame.Surface]:
+def make_bird_frames(
+        palette: Optional[Dict[str, Tuple[int, int, int]]] = None
+) -> List[pygame.Surface]:
     """Return the three wing-position frames: ``[mid, up, down]``.
 
     The game cycles them in the order ``up -> mid -> down -> mid`` for a
-    classic flap animation.
+    classic flap animation.  ``palette`` overrides the bird colours
+    (see :func:`flappy.skins.resolve_palette`); ``None`` keeps classic.
     """
     return [
-        _sprite(_apply_wing(_BIRD_BASE, 5, 4, 7)),   # mid
-        _sprite(_apply_wing(_BIRD_BASE, 2, 3, 5)),   # up
-        _sprite(_apply_wing(_BIRD_BASE, 7, 4, 7)),   # down
+        _sprite(_apply_wing(_BIRD_BASE, 5, 4, 7), palette),   # mid
+        _sprite(_apply_wing(_BIRD_BASE, 2, 3, 5), palette),   # up
+        _sprite(_apply_wing(_BIRD_BASE, 7, 4, 7), palette),   # down
     ]
 
 

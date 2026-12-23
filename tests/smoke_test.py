@@ -320,7 +320,7 @@ def test_juice() -> None:
     g.update(1 / 120)
     check("coin pickup sparkles", g.particles.count > 4,
           f"count={g.particles.count}")
-    check("coin counted", g.coins == 1)
+    check("coin counted", g.profile["coins"] == 1)
 
     n = g.particles.count
     g.bird.vy = 300.0
@@ -343,6 +343,41 @@ def test_juice() -> None:
           f"state={g.state}")
     g.action()  # GAME_OVER -> READY
     check("restart clears particles", g.particles.count == 0)
+
+
+def test_skins() -> None:
+    print("skins: selection / buying / persistence")
+    g = make_game()
+    check("default skin is classic", g.profile["skin"] == "classic")
+    check("classic is owned", g.profile["owned"] == ["classic"])
+
+    # Shadow costs 25; with 0 coins the selection must revert.
+    g._cycle_skin(1)
+    check("unaffordable skin is skipped", g.profile["skin"] == "classic",
+          f"skin={g.profile['skin']}")
+
+    g.profile["coins"] = 60
+    g._cycle_skin(1)
+    check("affordable skin auto-buys",
+          g.profile["skin"] == "shadow" and "shadow" in g.profile["owned"],
+          f"skin={g.profile['skin']}")
+    check("purchase deducts coins", g.profile["coins"] == 35,
+          f"coins={g.profile['coins']}")
+
+    # The bird frames must be repainted with the skin's palette.
+    body = g.bird_frames[1].get_at((6, 5))[:3]
+    check("bird renders in skin colours", body == (64, 60, 78),
+          f"colour={body}")
+
+    g._save_profile()
+    import json
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("skin persisted",
+          saved.get("skin") == "shadow" and saved.get("owned") == ["classic", "shadow"],
+          f"file={saved}")
+    g2 = Game()  # same temp save file still pointed at by make_game()
+    check("skin restored on load", g2.profile["skin"] == "shadow")
+    g.draw()  # menu renders the SKIN line without crashing
 
 
 def test_bot_plays() -> None:
@@ -399,6 +434,7 @@ def main() -> int:
         test_difficulty_modes()
         test_day_night()
         test_juice()
+        test_skins()
         test_bot_plays()
     finally:
         pygame.quit()

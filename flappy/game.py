@@ -20,6 +20,7 @@ import pygame
 
 from . import art
 from . import constants as C
+from . import skins
 from .audio import AudioEngine
 from .daynight import SkyCycle
 from .entities import Bird, Ground, PipeManager, Scenery
@@ -50,8 +51,12 @@ class Game:
         pygame.init()
         pygame.display.set_caption(C.WINDOW_CAPTION)
 
+        # --- persistence ---------------------------------------------------
+        self.best, self.mode, self.profile = self._load_profile()
+
         # --- presentation assets (all procedural, generated once) ----------
-        self.bird_frames = art.make_bird_frames()
+        self.bird_frames = art.make_bird_frames(
+            skins.resolve_palette(self.profile))
         self.stars = art.make_stars()
         self.moon = art.make_moon()
         self.coin_sprite = art.make_coin()
@@ -73,9 +78,6 @@ class Game:
         self.screen = pygame.display.set_mode((C.WINDOW_W, C.WINDOW_H))
         self.canvas = pygame.Surface((C.VIRT_W, C.VIRT_H))
         self.clock = pygame.time.Clock()
-
-        # --- persistence ---------------------------------------------------
-        self.best, self.mode, self.coins = self._load_profile()
 
         # --- entities ------------------------------------------------------
         self.bird = Bird()
@@ -102,24 +104,28 @@ class Game:
 
     # ------------------------------------------------------------------ save
 
-    def _load_profile(self) -> Tuple[int, str, int]:
+    def _load_profile(self) -> Tuple[int, str, dict]:
         try:
             with open(C.BEST_SCORE_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
-            best = int(data.get("best", 0))
-            mode = data.get("mode", C.DEFAULT_DIFFICULTY)
-            if mode not in C.DIFFICULTIES:
-                mode = C.DEFAULT_DIFFICULTY
-            coins = max(0, int(data.get("coins", 0)))
-            return best, mode, coins
         except (OSError, ValueError, json.JSONDecodeError):
-            return 0, C.DEFAULT_DIFFICULTY, 0
+            data = {}
+        try:
+            best = max(0, int(data.get("best", 0)))
+        except (TypeError, ValueError):
+            best = 0
+        mode = data.get("mode", C.DEFAULT_DIFFICULTY)
+        if mode not in C.DIFFICULTIES:
+            mode = C.DEFAULT_DIFFICULTY
+        return best, mode, skins.validate_profile(data)
 
     def _save_profile(self) -> None:
         try:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
                 json.dump({"best": self.best, "mode": self.mode,
-                           "coins": self.coins}, fh)
+                           "coins": self.profile["coins"],
+                           "owned": self.profile["owned"],
+                           "skin": self.profile["skin"]}, fh)
         except OSError:
             pass
 
@@ -186,6 +192,23 @@ class Game:
         self._save_profile()
         self.audio.play_swoosh()
 
+    def _apply_skin(self) -> None:
+        """Rebuild the bird frames with the selected skin's palette."""
+        self.bird_frames = art.make_bird_frames(
+            skins.resolve_palette(self.profile))
+
+    def _cycle_skin(self, direction: int) -> None:
+        """Cycle the bird skin from the menu; auto-buy when affordable."""
+        new_id = skins.cycle_skin(self.profile, direction)
+        if new_id not in self.profile["owned"]:
+            if not skins.can_afford(self.profile, new_id):
+                skins.cycle_skin(self.profile, -direction)   # revert
+                return
+            skins.buy(self.profile, new_id)
+        self._apply_skin()
+        self._save_profile()
+        self.audio.play_swoosh()
+
     # ----------------------------------------------------------------- input
 
     def action(self) -> None:
@@ -203,7 +226,10 @@ class Game:
         # DYING ignores input, like the original.
 
     def _handle_key(self, key: int) -> None:
-        if key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+        if key in (pygame.K_UP, pygame.K_DOWN) \
+                and self.state is State.MENU:
+            self._cycle_skin(-1 if key == pygame.K_UP else 1)
+        elif key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
             self.action()
         elif key == pygame.K_ESCAPE:
             if self.state is State.MENU:
@@ -272,7 +298,7 @@ class Game:
         for coin in self.pipes.coins:
             if not coin.collected and coin.collides_with(*self.bird.hitbox):
                 coin.collected = True
-                self.coins += 1
+                self.profile["coins"] += 1
                 self.particles.burst_sparkle(coin.x, coin.y)
                 self._save_profile()
                 self.audio.play_coin()
@@ -341,15 +367,16 @@ class Game:
                       (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
                       (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "ARROWS - MODE", 1,
-                      (C.VIRT_W / 2, 164), art.TEXT_GRAY, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "SPACE OR CLICK - FLAP", 1,
-                      (C.VIRT_W / 2, 176), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        skin_name = skins.get_skin(self.profile["skin"])["name"]
+        art.draw_text(self.canvas, f"SKIN: {skin_name}", 1,
+                      (C.VIRT_W / 2, 164), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
+                      (C.VIRT_W / 2, 174), art.TEXT_GRAY, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
-                      (C.VIRT_W / 2, 186), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                      (C.VIRT_W / 2, 184), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if int(self.time * 2) % 2 == 0:  # blink
             art.draw_text(self.canvas, "PRESS SPACE OR CLICK", 1,
-                          (C.VIRT_W / 2, 196), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                          (C.VIRT_W / 2, 194), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_ready(self) -> None:
         art.draw_text(self.canvas, "GET READY", 1, (C.VIRT_W / 2, 56),
@@ -361,7 +388,7 @@ class Game:
         art.draw_text(self.canvas, str(self.score), 2, (C.VIRT_W / 2, 22),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         self.canvas.blit(self.coin_sprite, (C.VIRT_W - 30, 6))
-        art.draw_text(self.canvas, str(self.coins), 1,
+        art.draw_text(self.canvas, str(self.profile["coins"]), 1,
                       (C.VIRT_W - 12, 10), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_game_over(self) -> None:
