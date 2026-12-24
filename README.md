@@ -28,6 +28,31 @@ Or without activating the venv:
 .venv\Scripts\python main.py
 ```
 
+## Building the exe
+
+Players need no Python and no venv: `dist\FlappyBird.exe` is a one-file
+build with pygame, numpy and the Python runtime inside.
+
+To rebuild on Windows, from the repo root:
+
+```bash
+.venv\Scripts\python -m pip install pyinstaller
+.venv\Scripts\python -m PyInstaller flappy.spec --noconfirm
+```
+
+The spec is `flappy.spec`; the output is `dist\FlappyBird.exe`
+(windowed, no console). Check a build headlessly:
+
+```bash
+dist\FlappyBird.exe --selftest
+```
+
+It drives the real game for 3 simulated seconds with the SDL dummy
+drivers, writes a PASS/FAIL line to `flappy_selftest.txt` next to the
+exe (a windowed build has no console, but it also prints when one is
+attached), and exits 0 on PASS. `python main.py --selftest` runs the
+same check from source.
+
 ## Controls
 
 | Input | Action |
