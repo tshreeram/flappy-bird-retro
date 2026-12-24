@@ -16,7 +16,7 @@ Status updates ship with the work: each row gains its commit when it lands.
 | 2 | Day/night cycle | Sky palette shifts every 10 points (you're already on a PICO-8 palette) | shipped `69b8f1e`, random weighted start `275910d` |
 | 3 | Juice pass | Feather burst on death, hit-stop, coin sparkles, screen shake | shipped `9dc4287` |
 | 4 | Local top-10 table | Replace the single best score with a dated leaderboard | shipped `1374dd8` |
-| 5 | Gamepad support | D-pad/stick to flap, start button | open |
+| 5 | Gamepad support | D-pad/stick to flap, start button | shipped `d05f8e1` |
 | 6 | GitHub Actions CI | Smoke tests run on every push. Your gh token already has the workflow scope | shipped `04b4a02`, `e0bc97c`; green run 51538917671 |
 
 ## Medium (a day each)
@@ -24,8 +24,8 @@ Status updates ship with the work: each row gains its commit when it lands.
 | # | Feature | What it does | Status |
 |---|---------|--------------|--------|
 | 7 | Coins + skins | Coins float in pipe gaps, currency buys bird skins (palette swaps, hats) | shipped `e7fe27f`, `ac2dc6d`, preview fix `9abf54c` |
-| 8 | Power-ups | Shield (survive one hit), slow-mo, double score | open |
-| 9 | Pipe variety | Oscillating pipes, drifting gaps at high scores | open |
+| 8 | Power-ups | Shield (survive one hit), slow-mo, double score | shipped `7195883` |
+| 9 | Pipe variety | Oscillating pipes, drifting gaps at high scores | shipped `6a9a79c` |
 | 10 | More music | Menu theme + an intensity layer that kicks in at high scores. audio.py is a synth, so new tracks are cheap | partial: one calm track `034819d`; no menu theme, no intensity layer |
 | 11 | Achievements + stats | First flight, near misses, total pipes passed, playtime | shipped `1cb2c6e` |
 
