@@ -110,6 +110,11 @@ CLOUD_SPEED_FACTOR = 0.15     # cloud drift factor
 # ----------------------------------------------------------------- gamepad --
 AXIS_DEADZONE = 0.3          # stick travel ignored near centre (-1.0..1.0)
 
+# ---------------------------------------------------------------- motion --
+OSCILLATE_SCORE = 20           # score at which new pipe pairs start drifting
+OSC_AMPLITUDE = 12.0           # vertical drift of the gap centre, px
+OSC_OMEGA = 1.5                # drift angular frequency, rad/s
+
 # -------------------------------------------------------------- power-ups --
 # A rare pickup can spawn in a pipe gap instead of a coin (one rng roll per
 # spawn decides both).  One power-up is active at a time; picking up another

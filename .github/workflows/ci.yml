@@ -27,3 +27,5 @@ jobs:
         run: python tests/test_gamepad.py
       - name: Power-ups suite
         run: python tests/test_powerups.py
+      - name: Pipe motion suite
+        run: python tests/test_oscillate.py
