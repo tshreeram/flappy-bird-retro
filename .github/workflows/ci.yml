@@ -23,3 +23,5 @@ jobs:
         run: python tests/test_juice.py
       - name: Skins suite
         run: python tests/test_skins.py
+      - name: Gamepad suite
+        run: python tests/test_gamepad.py

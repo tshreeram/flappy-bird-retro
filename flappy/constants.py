@@ -107,6 +107,9 @@ SKYLINE_SPEED_FACTOR = 0.30   # distant city scroll factor
 BUSH_SPEED_FACTOR = 0.60      # foreground bushes scroll factor
 CLOUD_SPEED_FACTOR = 0.15     # cloud drift factor
 
+# ----------------------------------------------------------------- gamepad --
+AXIS_DEADZONE = 0.3          # stick travel ignored near centre (-1.0..1.0)
+
 # ------------------------------------------------------------------- audio --
 SAMPLE_RATE = 22050
 MASTER_VOLUME = 0.7

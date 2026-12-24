@@ -25,6 +25,7 @@ from . import skins
 from .audio import AudioEngine
 from .daynight import SkyCycle, pick_start_phase
 from .entities import Bird, Ground, PipeManager, Scenery
+from .gamepad import GamepadInput
 from .particles import ParticleSystem
 
 
@@ -88,6 +89,7 @@ class Game:
         self.pipes = PipeManager(self.mode)
         self.ground = Ground()
         self.scenery = Scenery()
+        self.gamepad = GamepadInput()
 
         # --- game state ----------------------------------------------------
         self.state = State.MENU
@@ -330,10 +332,26 @@ class Game:
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self.action()
 
+    def _poll_gamepad(self, dt: float) -> None:
+        """Feed newly pressed gamepad actions through the same paths as keys.
+
+        Runs before the paused early-return in :meth:`update` so the start
+        button can unpause; ``action()`` ignores input while paused, exactly
+        like the space key.
+        """
+        for action in self.gamepad.poll(dt):
+            if action == "flap":
+                self.action()
+            elif self.paused:
+                self.paused = False          # start unpauses, like P
+            elif self.state in (State.MENU, State.PLAYING):
+                self.paused = True           # start pauses, like P
+
     # --------------------------------------------------------------- updating
 
     def update(self, dt: float) -> None:
         """Advance the simulation by ``dt`` seconds (fixed step)."""
+        self._poll_gamepad(dt)
         if self.paused:
             return
         if self.shake > 0.0:
