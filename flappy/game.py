@@ -11,6 +11,7 @@ of frame rate.
 """
 from __future__ import annotations
 
+import datetime
 import enum
 import json
 import math
@@ -93,6 +94,7 @@ class Game:
         self.time = 0.0
         self.score = 0
         self.new_best = False
+        self.last_rank: Optional[int] = None   # rank of the last run's entry
         self.death_timer = 0.0
         self.panel_t = 0.0          # game-over panel slide-in progress
         self.sky_cycle = SkyCycle()
@@ -113,19 +115,19 @@ class Game:
                 data = json.load(fh)
         except (OSError, ValueError, json.JSONDecodeError):
             data = {}
-        try:
-            best = max(0, int(data.get("best", 0)))
-        except (TypeError, ValueError):
-            best = 0
         mode = data.get("mode", C.DEFAULT_DIFFICULTY)
         if mode not in C.DIFFICULTIES:
             mode = C.DEFAULT_DIFFICULTY
-        return best, mode, skins.validate_profile(data)
+        profile = skins.validate_profile(data)
+        scores = profile["scores"]
+        best = scores[0]["score"] if scores else 0
+        return best, mode, profile
 
     def _save_profile(self) -> None:
         try:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
                 json.dump({"best": self.best, "mode": self.mode,
+                           "scores": self.profile["scores"],
                            "coins": self.profile["coins"],
                            "owned": self.profile["owned"],
                            "skin": self.profile["skin"],
@@ -146,6 +148,7 @@ class Game:
         self.particles.clear()
         self.score = 0
         self.new_best = False
+        self.last_rank = None
         self.death_timer = 0.0
         self.panel_t = 0.0
 
@@ -169,6 +172,27 @@ class Game:
         self.audio.play_flap()
         self.particles.burst_puff(self.bird.x - 5.0, self.bird.y + 5.0)
 
+    def _record_run(self) -> None:
+        """Insert the finished run into the top-10 table and persist it.
+
+        ``last_rank`` becomes the 1-based position of the new entry, or
+        ``None`` when the run does not reach the table.  Ties keep the
+        older entry ahead (stable sort); ``new_best`` stays "strictly beat
+        the previous top score".
+        """
+        scores = self.profile["scores"]
+        prev_best = scores[0]["score"] if scores else 0
+        entry = {"score": self.score,
+                 "date": datetime.date.today().strftime(skins.DATE_FORMAT),
+                 "mode": self.mode}
+        table = sorted(scores + [entry], key=lambda e: e["score"], reverse=True)
+        rank = next(i for i, e in enumerate(table) if e is entry)
+        self.profile["scores"] = table[:skins.MAX_SCORES]
+        self.best = self.profile["scores"][0]["score"]
+        self.new_best = self.score > prev_best
+        self.last_rank = rank + 1 if rank < skins.MAX_SCORES else None
+        self._save_profile()
+
     def _die(self) -> None:
         self.state = State.DYING
         self.death_timer = 0.5
@@ -176,10 +200,7 @@ class Game:
         self.shake = C.SHAKE_TIME
         self.particles.burst_feathers(self.bird.x, self.bird.y)
         self.audio.play_hit()
-        if self.score > self.best:
-            self.best = self.score
-            self.new_best = True
-            self._save_profile()
+        self._record_run()
 
     def _enter_game_over(self) -> None:
         self.state = State.GAME_OVER
@@ -379,8 +400,9 @@ class Game:
 
     def _draw_bird(self) -> None:
         if self.state is State.MENU:
-            self.bird.x = C.VIRT_W / 2
-            self.bird.y = 118 + C.MENU_BOB_AMPLITUDE * \
+            # Left of the leaderboard table so the two never collide.
+            self.bird.x = 24.0
+            self.bird.y = 120 + C.MENU_BOB_AMPLITUDE * \
                 math.sin(self.time * C.MENU_BOB_SPEED)
             self.bird.draw(self.canvas, self.bird_frames, angle=0.0)
         elif self.state is State.READY:
@@ -390,20 +412,34 @@ class Game:
         else:
             self.bird.draw(self.canvas, self.bird_frames)
 
+    def _draw_left(self, text: str, x: int, y: int,
+                   colour: Tuple[int, int, int]) -> None:
+        """draw_text with the glyph column starting at ``x`` (6 px / char)."""
+        art.draw_text(self.canvas, text, 1,
+                      (x + (len(text) * 6 - 1) / 2, y),
+                      colour, art.TEXT_BLACK, 1)
+
+    def _draw_leaderboard(self) -> None:
+        """Top-10 table: rank, score and date of every saved run."""
+        self._draw_left("TOP 10", 40, 74, art.TEXT_GRAY)
+        scores = self.profile["scores"]
+        if not scores:
+            self._draw_left("NO SCORES YET", 40, 86, art.TEXT_GRAY)
+            return
+        for i, entry in enumerate(scores):
+            row = f"{i + 1:>2} {entry['score']:>3} {entry['date']}"
+            self._draw_left(row, 40, 82 + 8 * i, art.TEXT_WHITE)
+
     def _draw_menu(self) -> None:
         art.draw_text(self.canvas, "FLAPPY", 2, (C.VIRT_W / 2, 40),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        self._draw_leaderboard()
         skin = skins.get_skin(self.profile["skin"])
         skin_label = f"SKIN: {skin['name']}"
         if self.profile["skin"] not in self.profile["owned"]:
             skin_label += f" ({skin['cost']})"
-        art.draw_text(self.canvas,
-                      f"BEST {self.best}   COINS {self.profile['coins']}", 1,
-                      (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
-                      (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, skin_label, 1,
                       (C.VIRT_W / 2, 164), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if self.skin_notice:
@@ -414,7 +450,9 @@ class Game:
             art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
                           (C.VIRT_W / 2, 174), art.TEXT_GRAY,
                           art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
+        art.draw_text(self.canvas,
+                      f"MODE: {C.MODE_LABELS[self.mode]}   "
+                      f"COINS {self.profile['coins']}", 1,
                       (C.VIRT_W / 2, 184), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if int(self.time * 2) % 2 == 0:  # blink
             art.draw_text(self.canvas, "PRESS SPACE OR CLICK", 1,
@@ -460,15 +498,19 @@ class Game:
             pygame.draw.circle(self.canvas, art.PANEL_SHADE, medal_pos, 10, 1)
             art.draw_text(self.canvas, "?", 1, medal_pos, art.TEXT_GRAY, None)
 
-        best_line = f"BEST {self.best}"
-        art.draw_text(self.canvas, best_line, 1,
-                      (panel.centerx - (14 if self.new_best else 0),
-                       panel.bottom - 14),
-                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        if self.new_best:
-            art.draw_text(self.canvas, "NEW!", 1,
-                          (panel.centerx + 34, panel.bottom - 14),
-                          art.TEXT_RED, art.TEXT_WHITE, 1)
+        if self.last_rank is None:
+            # The run did not reach the top-10 table.
+            art.draw_text(self.canvas, f"BEST {self.best}", 1,
+                          (panel.centerx, panel.bottom - 14),
+                          art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        else:
+            rank_line = f"RANK #{self.last_rank}"
+            self._draw_left(rank_line, panel.left + 8, panel.bottom - 14,
+                            art.TEXT_WHITE)
+            if self.new_best:
+                art.draw_text(self.canvas, "NEW", 1,
+                              (panel.right - 20, panel.bottom - 14),
+                              art.TEXT_RED, art.TEXT_WHITE, 1)
 
         if self.panel_t >= 1.0:
             art.draw_text(self.canvas, "SPACE - PLAY AGAIN", 1,

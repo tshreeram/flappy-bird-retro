@@ -159,6 +159,24 @@ def _check_overlay_line(canvas, text: str, y: int, name: str) -> None:
           f"expected={len(expected)} actual={len(actual)}")
 
 
+def _band_colours(surface, y0: int, y1: int, colour,
+                  x0: int, x1: int) -> set:
+    return {(x, y) for x in range(x0, x1) for y in range(y0, y1)
+            if surface.get_at((x, y))[:3] == colour}
+
+
+def _check_menu_row(canvas, text: str, y: int, name: str) -> None:
+    """A left-aligned leaderboard row must match the game's own font, pixel
+    for pixel; rows start at x=40 like :meth:`Game._draw_left`."""
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, text, 1, (40 + (len(text) * 6 - 1) / 2, y),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _band_whites(scratch, y - 3, y + 4)
+    actual = _band_whites(canvas, y - 3, y + 4)
+    check(name, bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+
+
 def test_pause_settings() -> None:
     print("pause settings: volume / brightness")
     import json
@@ -186,6 +204,10 @@ def test_pause_settings() -> None:
     art.draw_text(glyph, "%", 1, (C.VIRT_W / 2, 116),
                   art.TEXT_WHITE, art.TEXT_BLACK, 1)
     check("percent glyph renders", len(_band_whites(glyph, 113, 120)) > 4)
+    hash_surf = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(hash_surf, "#", 1, (C.VIRT_W / 2, 116),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("hash glyph renders", len(_band_whites(hash_surf, 113, 120)) > 4)
 
     # --- arrows tune the settings in 10% steps, clamped at both ends -------
     g._handle_key(pygame.K_LEFT)
@@ -706,6 +728,103 @@ def test_skins() -> None:
     g.draw()  # menu renders the SKIN line without crashing
 
 
+def test_leaderboard() -> None:
+    print("leaderboard: migration / recording / rendering")
+    import datetime
+    import json
+
+    today = datetime.date.today().strftime(skins.DATE_FORMAT)
+
+    # A legacy best-only save migrates into the table when the game loads.
+    tmp = Path(tempfile.mkdtemp(prefix="flappy_lb_"))
+    C.BEST_SCORE_FILE = tmp / "best_score.json"
+    legacy = {"best": 5, "mode": "normal", "coins": 0, "owned": ["classic"],
+              "skin": "classic", "volume": 1.0, "brightness": 1.0}
+    Path(C.BEST_SCORE_FILE).write_text(json.dumps(legacy))
+    g = Game()
+    check("legacy best migrates into the table",
+          g.profile["scores"] == [{"score": 5, "date": today,
+                                   "mode": "normal"}],
+          f"scores={g.profile['scores']}")
+    check("migrated best drives g.best", g.best == 5, f"best={g.best}")
+
+    # A 9-point run beats it: rank 1, NEW, persisted with today's date.
+    start_playing(g)
+    g.score = 9
+    pair = PipePair(C.BIRD_X + 8.0, g.bird.y - 220.0)
+    g.pipes.pairs.append(pair)
+    g.update(1 / 120)
+    for _ in range(240):  # 2 simulated seconds: DYING -> GAME_OVER, panel in
+        g.update(1 / 120)
+    check("death reaches game over", g.state is State.GAME_OVER,
+          f"state={g.state}")
+    check("new best gets rank 1", g.last_rank == 1 and g.new_best,
+          f"rank={g.last_rank} new_best={g.new_best}")
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("dated entry persisted on top",
+          saved["scores"][0] == {"score": 9, "date": today, "mode": "normal"}
+          and saved["scores"][1]["score"] == 5,
+          f"scores={saved.get('scores')}")
+    check("derived best kept in sync", saved.get("best") == 9,
+          f"file={saved}")
+
+    # The scorecard highlights the new entry: RANK #1 + NEW on the panel.
+    # The panel fill equals TEXT_WHITE, so compare the black shadow pixels
+    # of the rank line (inside the panel, away from border and shading).
+    g.draw()
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, "RANK #1", 1, (22 + (7 * 6 - 1) / 2, 149),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _band_colours(scratch, 146, 154, art.TEXT_BLACK, 16, 129)
+    actual = _band_colours(g.canvas, 146, 154, art.TEXT_BLACK, 16, 129)
+    check("RANK #1 renders on the scorecard",
+          bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+    art.draw_text(scratch, "NEW", 1, (110, 149),
+                  art.TEXT_RED, art.TEXT_WHITE, 1)
+    expected_red = _band_colours(scratch, 146, 154, art.TEXT_RED, 95, 129)
+    actual_red = _band_colours(g.canvas, 146, 154, art.TEXT_RED, 95, 129)
+    check("NEW marker renders on the scorecard",
+          bool(expected_red) and actual_red == expected_red,
+          f"expected={len(expected_red)} actual={len(actual_red)}")
+
+    # The menu renders every saved row pixel-for-pixel.
+    g2 = make_game()
+    g2.profile["scores"] = [
+        {"score": 9, "date": "2026-01-02", "mode": "normal"},
+        {"score": 5, "date": "2026-01-03", "mode": "normal"},
+    ]
+    g2.time = 0.0
+    g2.draw()
+    for i, entry in enumerate(g2.profile["scores"]):
+        row = f"{i + 1:>2} {entry['score']:>3} {entry['date']}"
+        _check_menu_row(g2.canvas, row, 82 + 8 * i,
+                        f"leaderboard row {i + 1} renders")
+
+    # A run that misses the table shows no rank line, just the best score.
+    g3 = make_game()
+    g3.profile["scores"] = [
+        {"score": 50, "date": "2026-01-01", "mode": "normal"},
+        {"score": 40, "date": "2026-01-02", "mode": "normal"},
+    ]
+    g3.best = 50
+    g3.last_rank = None
+    g3.new_best = False
+    g3.score = 3
+    g3.panel_t = 1.0
+    g3.state = State.GAME_OVER
+    g3.draw()
+    best_whites = _band_colours(g3.canvas, 146, 154, art.TEXT_BLACK,
+                                16, 129)
+    scratch2 = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch2, "BEST 50", 1, (72, 149),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("missed run shows the best score instead",
+          best_whites == _band_colours(scratch2, 146, 154,
+                                       art.TEXT_BLACK, 16, 129),
+          f"actual={len(best_whites)}")
+
+
 def test_music_chill() -> None:
     print("music: calm mix (regression)")
     g = make_game()
@@ -787,6 +906,7 @@ def main() -> int:
         test_juice()
         test_coin_visible()
         test_skins()
+        test_leaderboard()
         test_music_chill()
         test_bot_plays()
     finally:

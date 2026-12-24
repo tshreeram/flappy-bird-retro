@@ -1,16 +1,21 @@
 """Bird skins and player-profile persistence for the retro Flappy Bird clone.
 
 Pure data plus JSON helpers: five selectable skins (the free classic plus
-four palette swaps bought with coins) and load/save/validate for the player
-profile.  Nothing renders here - :mod:`flappy.art` consumes the palette
-resolved by :func:`resolve_palette`.
+four palette swaps bought with coins), the dated top-10 leaderboard, and
+load/save/validate for the player profile.  Nothing renders here -
+:mod:`flappy.art` consumes the palette resolved by :func:`resolve_palette`.
 """
 from __future__ import annotations
 
+import datetime
 import json
 from pathlib import Path
 
 from .art import _BIRD_PALETTE
+
+#: Leaderboard size and the date format stored with every score.
+MAX_SCORES = 10
+DATE_FORMAT = "%Y-%m-%d"
 
 #: Every skin in selection order.  ``palette`` overrides keys of
 #: :data:`flappy.art._BIRD_PALETTE`; an empty dict keeps the classic look.
@@ -43,7 +48,38 @@ def get_skin(skin_id: str) -> dict | None:
 def default_profile() -> dict:
     """A fresh profile for a new player."""
     return {"coins": 0, "owned": ["classic"], "skin": "classic",
-            "volume": 1.0, "brightness": 1.0}
+            "volume": 1.0, "brightness": 1.0, "scores": []}
+
+
+def _clean_scores(raw: object) -> list[dict]:
+    """Keep well-formed entries of ``raw``, sorted and truncated to 10.
+
+    An entry is well-formed when it is a dict with an ``int`` score >= 0 and
+    a ``YYYY-MM-DD`` date; a missing or malformed mode falls back to
+    "normal".  Ties keep their saved order (stable sort).
+    """
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        score = entry.get("score")
+        if not isinstance(score, int) or isinstance(score, bool) or score < 0:
+            continue
+        date = entry.get("date")
+        if not isinstance(date, str) or len(date) != 10 \
+                or date[4] != "-" or date[7] != "-":
+            continue
+        try:
+            datetime.datetime.strptime(date, DATE_FORMAT)
+        except ValueError:
+            continue
+        mode = entry.get("mode")
+        cleaned.append({"score": score, "date": date,
+                        "mode": mode if isinstance(mode, str) else "normal"})
+    cleaned.sort(key=lambda e: -e["score"])
+    return cleaned[:MAX_SCORES]
 
 
 def validate_profile(raw: object) -> dict:
@@ -77,6 +113,20 @@ def validate_profile(raw: object) -> dict:
     brightness = raw.get("brightness")
     if isinstance(brightness, (int, float)) and not isinstance(brightness, bool):
         profile["brightness"] = min(1.5, max(0.5, float(brightness)))
+
+    if isinstance(raw.get("scores"), list):
+        profile["scores"] = _clean_scores(raw["scores"])
+    else:
+        # Migration: a pre-leaderboard save carries only "best".  Seed the
+        # table from it so old high scores are not lost.
+        best = raw.get("best")
+        if isinstance(best, int) and not isinstance(best, bool) and best > 0:
+            mode = raw.get("mode")
+            profile["scores"] = [{
+                "score": best,
+                "date": datetime.date.today().strftime(DATE_FORMAT),
+                "mode": mode if isinstance(mode, str) else "normal",
+            }]
     return profile
 
 
