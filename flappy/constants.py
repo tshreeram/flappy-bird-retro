@@ -43,6 +43,7 @@ BIRD_X = 44                 # fixed horizontal position of the bird
 BIRD_W = 16                 # sprite size (virtual px)
 BIRD_H = 12
 BIRD_HITBOX_R = 5           # collision circle radius
+NEAR_MISS_PX = 15           # edge clearance below this counts as a near miss
 START_Y = 108               # bird altitude on the "Get Ready" screen
 GRAVITY = 830.0             # px / s^2
 FLAP_VELOCITY = -215.0      # px / s upward impulse applied by a flap

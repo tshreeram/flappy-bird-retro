@@ -48,7 +48,26 @@ def get_skin(skin_id: str) -> dict | None:
 def default_profile() -> dict:
     """A fresh profile for a new player."""
     return {"coins": 0, "owned": ["classic"], "skin": "classic",
-            "volume": 1.0, "brightness": 1.0, "scores": []}
+            "volume": 1.0, "brightness": 1.0, "scores": [],
+            "stats": default_stats()}
+
+
+def default_stats() -> dict:
+    """Cumulative career counters; ``first_flight`` stays ``None`` until the
+    first completed run."""
+    return {"pipes": 0, "playtime": 0.0, "near_misses": 0,
+            "first_flight": None}
+
+
+def _valid_date(date: object) -> bool:
+    if not isinstance(date, str) or len(date) != 10 \
+            or date[4] != "-" or date[7] != "-":
+        return False
+    try:
+        datetime.datetime.strptime(date, DATE_FORMAT)
+    except ValueError:
+        return False
+    return True
 
 
 def _clean_scores(raw: object) -> list[dict]:
@@ -68,12 +87,7 @@ def _clean_scores(raw: object) -> list[dict]:
         if not isinstance(score, int) or isinstance(score, bool) or score < 0:
             continue
         date = entry.get("date")
-        if not isinstance(date, str) or len(date) != 10 \
-                or date[4] != "-" or date[7] != "-":
-            continue
-        try:
-            datetime.datetime.strptime(date, DATE_FORMAT)
-        except ValueError:
+        if not _valid_date(date):
             continue
         mode = entry.get("mode")
         cleaned.append({"score": score, "date": date,
@@ -113,6 +127,23 @@ def validate_profile(raw: object) -> dict:
     brightness = raw.get("brightness")
     if isinstance(brightness, (int, float)) and not isinstance(brightness, bool):
         profile["brightness"] = min(1.5, max(0.5, float(brightness)))
+
+    stats = raw.get("stats")
+    if isinstance(stats, dict):
+        cleaned_stats = default_stats()
+        for key in ("pipes", "near_misses"):
+            value = stats.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) \
+                    and value >= 0:
+                cleaned_stats[key] = value
+        playtime = stats.get("playtime")
+        if isinstance(playtime, (int, float)) and not isinstance(playtime, bool) \
+                and playtime >= 0:
+            cleaned_stats["playtime"] = float(playtime)
+        first_flight = stats.get("first_flight")
+        if _valid_date(first_flight):
+            cleaned_stats["first_flight"] = first_flight
+        profile["stats"] = cleaned_stats
 
     if isinstance(raw.get("scores"), list):
         profile["scores"] = _clean_scores(raw["scores"])

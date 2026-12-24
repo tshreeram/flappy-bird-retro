@@ -57,6 +57,8 @@ def test_default_profile() -> None:
           f"owned={profile['owned']}")
     check("default skin is classic", profile["skin"] == "classic",
           f"skin={profile['skin']}")
+    check("default stats zeroed", profile["stats"] == skins.default_stats(),
+          f"stats={profile['stats']}")
 
 
 def test_load_missing_file() -> None:
@@ -177,6 +179,36 @@ def test_scores_table() -> None:
           f"scores={loaded['scores']}")
 
 
+def test_stats_schema() -> None:
+    print("career stats schema")
+    check("missing stats defaults",
+          skins.validate_profile({})["stats"] == skins.default_stats(),
+          f"stats={skins.validate_profile({})['stats']}")
+
+    repaired = skins.validate_profile({"stats": {
+        "pipes": -3, "playtime": "x", "near_misses": True,
+        "first_flight": "2026-99-99"}})
+    check("malformed stats repaired to defaults",
+          repaired["stats"] == skins.default_stats(), f"stats={repaired['stats']}")
+
+    kept = skins.validate_profile({"stats": {
+        "pipes": 4, "playtime": 12.5, "near_misses": 2,
+        "first_flight": "2026-06-01"}})
+    check("valid stats kept",
+          kept["stats"] == {"pipes": 4, "playtime": 12.5, "near_misses": 2,
+                            "first_flight": "2026-06-01"},
+          f"stats={kept['stats']}")
+
+    path = temp_path("stats.json")
+    profile = skins.default_profile()
+    profile["stats"] = {"pipes": 9, "playtime": 30.5, "near_misses": 1,
+                        "first_flight": "2026-07-04"}
+    skins.save_profile(path, profile)
+    loaded = skins.load_profile(path)
+    check("stats survive round-trip", loaded["stats"] == profile["stats"],
+          f"stats={loaded['stats']}")
+
+
 def test_resolve_palette() -> None:
     print("palette resolution")
     classic = skins.default_profile()
@@ -270,6 +302,7 @@ def main() -> int:
         test_save_load_roundtrip()
         test_load_repairs_bad_fields()
         test_scores_table()
+        test_stats_schema()
         test_resolve_palette()
         test_buy()
         test_cycle_skin()

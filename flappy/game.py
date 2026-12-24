@@ -34,6 +34,7 @@ class State(enum.Enum):
     PLAYING = "playing"
     DYING = "dying"
     GAME_OVER = "game_over"
+    STATS = "stats"
 
 
 def _ease_out_cubic(t: float) -> float:
@@ -103,6 +104,7 @@ class Game:
         self.particles = ParticleSystem()
         self.skin_notice = ""       # transient "NEED n COINS" rejection
         self.skin_notice_t = 0.0    # when the notice expires
+        self.first_flight_pending = False  # announce first flight on menu
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
@@ -128,6 +130,7 @@ class Game:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
                 json.dump({"best": self.best, "mode": self.mode,
                            "scores": self.profile["scores"],
+                           "stats": self.profile["stats"],
                            "coins": self.profile["coins"],
                            "owned": self.profile["owned"],
                            "skin": self.profile["skin"],
@@ -155,6 +158,10 @@ class Game:
     def _enter_menu(self) -> None:
         self._reset_world()
         self.paused = False
+        if self.first_flight_pending:
+            self.first_flight_pending = False
+            self.skin_notice = "FIRST FLIGHT LOGGED"
+            self.skin_notice_t = self.time + 2.5
         self.state = State.MENU
 
     def _enter_ready(self) -> None:
@@ -185,6 +192,10 @@ class Game:
         entry = {"score": self.score,
                  "date": datetime.date.today().strftime(skins.DATE_FORMAT),
                  "mode": self.mode}
+        stats = self.profile["stats"]
+        if not stats["first_flight"]:
+            stats["first_flight"] = entry["date"]
+            self.first_flight_pending = True
         table = sorted(scores + [entry], key=lambda e: e["score"], reverse=True)
         rank = next(i for i, e in enumerate(table) if e is entry)
         self.profile["scores"] = table[:skins.MAX_SCORES]
@@ -280,15 +291,24 @@ class Game:
             if key in (pygame.K_p, pygame.K_ESCAPE):
                 self.paused = False
                 return
-        if key in (pygame.K_UP, pygame.K_DOWN) \
+        if key == pygame.K_s and self.state is State.MENU \
+                and not self.paused:
+            self._save_profile()
+            self.state = State.STATS
+            self.audio.play_blip()
+        elif key == pygame.K_s and self.state is State.STATS:
+            self._enter_menu()
+        elif key in (pygame.K_UP, pygame.K_DOWN) \
                 and self.state is State.MENU:
             self._cycle_skin(-1 if key == pygame.K_UP else 1)
         elif key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
             self.action()
         elif key == pygame.K_ESCAPE:
-            if self.state is State.MENU:
+            if self.state is State.STATS:
+                self._enter_menu()
+            elif self.state is State.MENU:
                 raise SystemExit
-            if self.state is not State.DYING:
+            elif self.state is not State.DYING:
                 self._enter_menu()
         elif key == pygame.K_p:
             if self.state in (State.MENU, State.PLAYING):
@@ -338,15 +358,30 @@ class Game:
             self.panel_t = min(1.0, self.panel_t + dt * 3.0)
 
     def _update_playing(self, dt: float) -> None:
+        self.profile["stats"]["playtime"] += dt
         self.bird.update(dt)
         self.pipes.update(dt, self.score)
         self.ground.update(dt, self.pipes.speed)
         self.scenery.update(dt, self.pipes.speed)
 
+        # Pairs about to be scored, captured before check_scored marks them.
+        scoring = [p for p in self.pipes.pairs
+                   if not p.scored and p.x < self.bird.x]
         gained = self.pipes.check_scored(self.bird.x)
         if gained:
             self.score += gained
             self.audio.play_score()
+            stats = self.profile["stats"]
+            stats["pipes"] += gained
+            for pair in scoring:
+                gap_top = pair.gap_center - pair.gap / 2.0
+                gap_bottom = pair.gap_center + pair.gap / 2.0
+                clearance = min(
+                    (self.bird.y - C.BIRD_HITBOX_R) - gap_top,
+                    gap_bottom - (self.bird.y + C.BIRD_HITBOX_R))
+                if clearance < C.NEAR_MISS_PX:
+                    stats["near_misses"] += 1
+            self._save_profile()
 
         for coin in self.pipes.coins:
             if not coin.collected and coin.collides_with(*self.bird.hitbox):
@@ -409,6 +444,8 @@ class Game:
             self.bird.y = C.START_Y + C.MENU_BOB_AMPLITUDE * \
                 math.sin(self.time * C.MENU_BOB_SPEED)
             self.bird.draw(self.canvas, self.bird_frames, angle=0.0)
+        elif self.state is State.STATS:
+            return  # the career-stats screen is text only
         else:
             self.bird.draw(self.canvas, self.bird_frames)
 
@@ -447,7 +484,7 @@ class Game:
                           (C.VIRT_W / 2, 174), art.TEXT_RED,
                           art.TEXT_BLACK, 1)
         else:
-            art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
+            art.draw_text(self.canvas, "S-STATS LR-MODE UD-SKIN", 1,
                           (C.VIRT_W / 2, 174), art.TEXT_GRAY,
                           art.TEXT_BLACK, 1)
         art.draw_text(self.canvas,
@@ -518,6 +555,22 @@ class Game:
             art.draw_text(self.canvas, "ESC - MENU", 1,
                           (C.VIRT_W / 2, 188), art.TEXT_GRAY, art.TEXT_BLACK, 1)
 
+    def _draw_stats(self) -> None:
+        stats = self.profile["stats"]
+        art.draw_text(self.canvas, "CAREER STATS", 2, (C.VIRT_W / 2, 62),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        rows = [
+            f"PIPES PASSED {stats['pipes']}",
+            f"PLAYTIME {int(stats['playtime'])}S",
+            f"NEAR MISSES {stats['near_misses']}",
+            f"FIRST FLIGHT {stats['first_flight'] or '-' * 10}",
+        ]
+        for i, row in enumerate(rows):
+            art.draw_text(self.canvas, row, 1, (C.VIRT_W / 2, 100 + 16 * i),
+                          art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "ESC - BACK", 1, (C.VIRT_W / 2, 170),
+                      art.TEXT_GRAY, art.TEXT_BLACK, 1)
+
     def _draw_pause_overlay(self) -> None:
         overlay = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 140))
@@ -573,6 +626,8 @@ class Game:
         elif self.state is State.GAME_OVER:
             self._draw_score_hud()
             self._draw_game_over()
+        elif self.state is State.STATS:
+            self._draw_stats()
 
         if self.paused:
             self._draw_pause_overlay()

@@ -825,6 +825,129 @@ def test_leaderboard() -> None:
           f"actual={len(best_whites)}")
 
 
+def test_stats() -> None:
+    print("stats: counters / persistence / career view")
+    import datetime
+    import json
+
+    # Deterministic counters: a tight gap is a near miss, a wide one is not.
+    g = make_game()
+    g.pipes.rng = random.Random(7)
+    start_playing(g)
+    g.bird.vy = 0.0
+    g.pipes.pairs = [PipePair(C.BIRD_X - 1.0, g.bird.y, 30.0)]
+    g.update(1 / 120)
+    stats = g.profile["stats"]
+    check("passed pipe counted", stats["pipes"] == 1, f"stats={stats}")
+    check("tight gap counts a near miss", stats["near_misses"] == 1,
+          f"stats={stats}")
+    check("playtime accumulates", stats["playtime"] > 0, f"stats={stats}")
+
+    g.pipes.pairs = [PipePair(C.BIRD_X - 1.0, g.bird.y, 120.0)]
+    g.update(1 / 120)
+    check("second pipe counted", stats["pipes"] == 2, f"stats={stats}")
+    check("wide gap is not a near miss", stats["near_misses"] == 1,
+          f"stats={stats}")
+
+    playtime = stats["playtime"]
+    g.paused = True
+    g.update(1 / 120)
+    check("paused playtime frozen", stats["playtime"] == playtime,
+          f"playtime={stats['playtime']}")
+    g.paused = False
+
+    # Persistence round-trip through the save file.
+    g._save_profile()
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("stats persisted",
+          saved["stats"]["pipes"] == 2 and saved["stats"]["near_misses"] == 1
+          and saved["stats"]["playtime"] > 0
+          and saved["stats"]["first_flight"] is None,
+          f"file={saved.get('stats')}")
+    g2 = Game()  # same temp save file still pointed at by make_game()
+    check("stats restored on load", g2.profile["stats"] == stats,
+          f"stats={g2.profile['stats']}")
+
+    # The first completed run logs once and announces itself on the menu.
+    g3 = make_game()
+    start_playing(g3)
+    g3.bird.vy = 300.0
+    g3.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g3.update(1 / 120)
+    today = datetime.date.today().strftime(skins.DATE_FORMAT)
+    check("first run records first flight",
+          g3.profile["stats"]["first_flight"] == today,
+          f"stats={g3.profile['stats']}")
+    for _ in range(240):
+        g3.update(1 / 120)
+    g3._enter_menu()
+    check("first flight announced on menu",
+          g3.skin_notice == "FIRST FLIGHT LOGGED",
+          f"notice={g3.skin_notice!r}")
+
+    g3.time += 3.0
+    g3.update(1 / 120)  # the notice expires
+    check("first flight notice expires", g3.skin_notice == "",
+          f"notice={g3.skin_notice!r}")
+    start_playing(g3)
+    g3.bird.vy = 300.0
+    g3.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g3.update(1 / 120)
+    check("first flight date not rewritten",
+          g3.profile["stats"]["first_flight"] == today,
+          f"stats={g3.profile['stats']}")
+    g3._enter_menu()
+    check("second run does not re-announce", g3.skin_notice == "",
+          f"notice={g3.skin_notice!r}")
+
+    # Career view: S opens it, four stats render, ESC closes it.
+    g4 = make_game()
+    g4.profile["stats"] = {"pipes": 12, "playtime": 3456.0,
+                           "near_misses": 7, "first_flight": "2026-01-02"}
+    g4._handle_key(pygame.K_s)
+    check("S opens the career stats view", g4.state is State.STATS,
+          f"state={g4.state}")
+    g4.time = 0.0
+    g4.draw()
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, "CAREER STATS", 2, (C.VIRT_W / 2, 62),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("stats title renders",
+          bool(_band_whites(scratch, 55, 70))
+          and _band_whites(g4.canvas, 55, 70) == _band_whites(scratch, 55, 70),
+          f"expected={len(_band_whites(scratch, 55, 70))} "
+          f"actual={len(_band_whites(g4.canvas, 55, 70))}")
+    _check_overlay_line(g4.canvas, "PIPES PASSED 12", 100,
+                        "pipes stat renders")
+    _check_overlay_line(g4.canvas, "PLAYTIME 3456S", 116,
+                        "playtime stat renders")
+    _check_overlay_line(g4.canvas, "NEAR MISSES 7", 132,
+                        "near miss stat renders")
+    _check_overlay_line(g4.canvas, "FIRST FLIGHT 2026-01-02", 148,
+                        "first flight stat renders")
+    art.draw_text(scratch, "ESC - BACK", 1, (C.VIRT_W / 2, 170),
+                  art.TEXT_GRAY, art.TEXT_BLACK, 1)
+    check("stats back hint renders",
+          _band_colours(g4.canvas, 167, 175, art.TEXT_GRAY, 0, C.VIRT_W)
+          == _band_colours(scratch, 167, 175, art.TEXT_GRAY, 0, C.VIRT_W),
+          "")
+    g4._handle_key(pygame.K_ESCAPE)
+    check("ESC closes the career stats view", g4.state is State.MENU,
+          f"state={g4.state}")
+
+    # Discoverability: the menu hint advertises the stats key.
+    g5 = make_game()
+    g5.time = 0.0
+    g5.draw()
+    hint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(hint, "S-STATS LR-MODE UD-SKIN", 1, (C.VIRT_W / 2, 174),
+                  art.TEXT_GRAY, art.TEXT_BLACK, 1)
+    check("menu hint advertises the stats view",
+          _band_colours(g5.canvas, 171, 179, art.TEXT_GRAY, 0, C.VIRT_W)
+          == _band_colours(hint, 171, 179, art.TEXT_GRAY, 0, C.VIRT_W),
+          "")
+
+
 def test_music_chill() -> None:
     print("music: calm mix (regression)")
     g = make_game()
@@ -907,6 +1030,7 @@ def main() -> int:
         test_coin_visible()
         test_skins()
         test_leaderboard()
+        test_stats()
         test_music_chill()
         test_bot_plays()
     finally:
