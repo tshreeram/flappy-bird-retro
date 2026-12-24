@@ -162,6 +162,7 @@ class Game:
         self.panel_t = 0.0
         self.powerup = None
         self.invuln_until = -1.0
+        self.audio.set_intensity(False)
 
     def _enter_menu(self) -> None:
         self._reset_world()
@@ -171,15 +172,18 @@ class Game:
             self.skin_notice = "FIRST FLIGHT LOGGED"
             self.skin_notice_t = self.time + 2.5
         self.state = State.MENU
+        self.audio.play_menu_music()
 
     def _enter_ready(self) -> None:
         self._reset_world()
         self.paused = False
         self.pipes.place_first()
         self.state = State.READY
+        self.audio.play_menu_music()
 
     def _start_playing(self) -> None:
         self.state = State.PLAYING
+        self.audio.start_music()
         self._flap()
 
     def _flap(self) -> None:
@@ -225,6 +229,8 @@ class Game:
         self.state = State.GAME_OVER
         self.panel_t = 0.0
         self.audio.play_gameover()
+        self.audio.play_menu_music()
+        self.audio.set_intensity(False)
 
     def _cycle_mode(self, direction: int) -> None:
         """Switch the difficulty preset from the menu (wraps both ways)."""
@@ -382,6 +388,7 @@ class Game:
             self.panel_t = min(1.0, self.panel_t + dt * 3.0)
 
     def _update_playing(self, dt: float) -> None:
+        self.audio.set_intensity(self.score >= C.INTENSITY_SCORE)
         self.profile["stats"]["playtime"] += dt
         kind = self._active_powerup()
         if kind == "slowmo":
@@ -732,7 +739,6 @@ class Game:
     # ----------------------------------------------------------- main loop
 
     def run(self) -> None:
-        self.audio.start_music()
         try:
             while True:
                 dt = min(self.clock.tick(C.FPS) / 1000.0, C.MAX_FRAME_TIME)

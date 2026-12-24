@@ -131,6 +131,8 @@ MASTER_VOLUME = 0.7
 MUSIC_VOLUME = 0.22         # deliberately quiet - it plays under the SFX
 SFX_VOLUME = 0.75
 BPM = 118                   # chiptune loop tempo (calmer = less fatigue)
+BPM_MENU = 92               # slower tempo for the calm menu theme
+INTENSITY_SCORE = 30        # score at which the intense music layer engages
 
 # ------------------------------------------------------------------ medals --
 # (threshold, kind) ordered from best to worst.
