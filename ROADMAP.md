@@ -17,7 +17,7 @@ Status updates ship with the work: each row gains its commit when it lands.
 | 3 | Juice pass | Feather burst on death, hit-stop, coin sparkles, screen shake | shipped `9dc4287` |
 | 4 | Local top-10 table | Replace the single best score with a dated leaderboard | open |
 | 5 | Gamepad support | D-pad/stick to flap, start button | open |
-| 6 | GitHub Actions CI | Smoke tests run on every push. Your gh token already has the workflow scope | open |
+| 6 | GitHub Actions CI | Smoke tests run on every push. Your gh token already has the workflow scope | shipped `04b4a02`, `e0bc97c`; green run 51538917671 |
 
 ## Medium (a day each)
 
