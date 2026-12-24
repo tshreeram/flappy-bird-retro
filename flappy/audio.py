@@ -165,18 +165,44 @@ def _sfx_hit(rng: "np.Generator") -> "np.ndarray":
     return out
 
 
-def _sfx_swoosh(rng: "np.Generator") -> "np.ndarray":
-    """Filtered noise swoosh used when the game-over panel appears.
+def _sfx_coin(rng: "np.Generator") -> "np.ndarray":
+    """Bright pickup chime: three-note rising arpeggio (C6 E6 G6)."""
+    out = np.zeros(int(0.3 * C.SAMPLE_RATE))
+    for i, freq in enumerate((1046.5, 1318.51, 1567.98)):
+        n = int(0.09 * C.SAMPLE_RATE)
+        seg = _osc("pulse25", _phase(freq, 0.09)) * _pluck(n, 10.0) * 0.5
+        s = int(i * 0.07 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
 
-    Kept quiet - it follows the death crash immediately and should not
-    compete with it for attention.
+
+def _sfx_blip(rng: "np.Generator") -> "np.ndarray":
+    """Soft dry UI blip for menu switches (mode and skin cycles).
+
+    One short tone with a fast exponential decay - no noise, no sweep,
+    no wobble.  Replaces the white-noise swoosh that felt clanky when
+    flipping through menu options.
     """
-    dur = 0.5
+    dur = 0.08
     n = int(dur * C.SAMPLE_RATE)
-    t = np.linspace(0.0, 1.0, n)
-    env = np.where(t < 0.25, t / 0.25, np.exp(-(t - 0.25) * 6.0))
-    x = rng.standard_normal(n) * env * 0.25
-    return np.convolve(x, np.array([0.25, 0.5, 0.25]), mode="same")
+    return _osc("sine", _phase(784.0, dur)) * _pluck(n, 14.0) * 0.24
+
+
+def _sfx_gameover(rng: "np.Generator") -> "np.ndarray":
+    """Gentle two-note descent played when the game-over panel appears.
+
+    Warm low sine notes (E4 -> B3), quiet and softly decaying - it fires
+    right after the death crash and must not compete with it.
+    """
+    out = np.zeros(int(0.42 * C.SAMPLE_RATE))
+    for i, freq in enumerate((329.63, 246.94)):
+        n = int(0.18 * C.SAMPLE_RATE)
+        seg = _osc("sine", _phase(freq, 0.18)) * _pluck(n, 12.0) * 0.16
+        s = int(i * 0.24 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -187,8 +213,9 @@ def _build_music(rng: "np.Generator") -> bytes:
     """Compose and render a seamless looping chiptune track.
 
     Structure: 8 bars in C major (I - V - vi - IV x2) at :data:`constants.BPM`.
-    Channels: soft 25%-pulse arpeggio lead, alternating triangle bass, quiet
-    noise hats.  The whole mix is low-passed to stay gentle on the ears.
+    Channels: mellow same-octave pulse lead on quarter notes (rests on the
+    off-beats), steady triangle bass, quiet noise hats.  The whole mix is
+    low-passed to stay gentle on the ears.
     The loop length is an exact multiple of the bar length, so ``play(-1)``
     loops without a click or gap.
     """
@@ -221,19 +248,22 @@ def _build_music(rng: "np.Generator") -> bytes:
         for k in range(8):
             t0 = (bar * 8 + k) * eighth
 
-            # Lead: chord tone one octave up, soft 25% pulse, plucky decay.
-            lead_f = note_freq(chord[patterns[bar % 2][k]]) * 2.0
-            lead_n = int(eighth * 0.92 * sr)
-            lead = _osc("pulse25", _phase(lead_f, eighth * 0.92)) \
-                * _pluck(lead_n, 10.0) * 0.30
-            add(lead, t0)
+            # Lead: chord tone in its written octave, soft pulse, quick
+            # decay, quarter-note density - the off-beats are rests.
+            if k % 2 == 0:
+                lead_f = note_freq(chord[patterns[bar % 2][k]])
+                lead_n = int(eighth * 1.2 * sr)
+                lead = _osc("pulse25", _phase(lead_f, eighth * 1.2)) \
+                    * _pluck(lead_n, 8.0) * 0.20
+                add(lead, t0)
 
-            # Bass: root note alternating between two octaves, triangle.
-            bass_f = note_freq(chord[0]) / 2.0 * (2.0 if k % 2 else 1.0)
-            bass_n = int(eighth * 0.9 * sr)
-            bass = _osc("triangle", _phase(bass_f, eighth * 0.9)) \
-                * _pluck(bass_n, 5.0) * 0.20
-            add(bass, t0)
+            # Bass: root on the downbeat of each pair of beats, triangle.
+            if k % 4 == 0:
+                bass_f = note_freq(chord[0]) / 2.0
+                bass_n = int(eighth * 2.0 * sr)
+                bass = _osc("triangle", _phase(bass_f, eighth * 2.0)) \
+                    * _pluck(bass_n, 6.0) * 0.13
+                add(bass, t0)
 
             # Percussion: quiet noise hats on the off-beats only.
             if k % 2:
@@ -260,6 +290,7 @@ class AudioEngine:
     def __init__(self) -> None:
         self.available = False
         self.muted = False
+        self.volume = 1.0
         self._sfx: Dict[str, pygame.mixer.Sound] = {}
         self._music_data: Optional[bytes] = None
 
@@ -277,7 +308,9 @@ class AudioEngine:
                 "flap": _sfx_flap,
                 "score": _sfx_score,
                 "hit": _sfx_hit,
-                "swoosh": _sfx_swoosh,
+                "blip": _sfx_blip,
+                "gameover": _sfx_gameover,
+                "coin": _sfx_coin,
             }
             for name, build in builders.items():
                 self._sfx[name] = _make_sound(build(rng))
@@ -292,7 +325,7 @@ class AudioEngine:
     # -- internal ----------------------------------------------------------
 
     def _apply_volume(self) -> None:
-        factor = 0.0 if self.muted else 1.0
+        factor = (0.0 if self.muted else 1.0) * self.volume
         for sound in self._sfx.values():
             sound.set_volume(C.SFX_VOLUME * factor)
         if self.available:
@@ -319,8 +352,14 @@ class AudioEngine:
     def play_hit(self) -> None:
         self.play("hit")
 
-    def play_swoosh(self) -> None:
-        self.play("swoosh")
+    def play_blip(self) -> None:
+        self.play("blip")
+
+    def play_gameover(self) -> None:
+        self.play("gameover")
+
+    def play_coin(self) -> None:
+        self.play("coin")
 
     def start_music(self) -> None:
         """Start the chiptune background loop (infinite, seamless)."""
@@ -329,9 +368,7 @@ class AudioEngine:
         try:
             pygame.mixer.music.load(io.BytesIO(self._music_data))
             pygame.mixer.music.play(-1)
-            pygame.mixer.music.set_volume(
-                C.MUSIC_VOLUME * (0.0 if self.muted else 1.0)
-            )
+            self._apply_volume()
         except pygame.error as exc:  # pragma: no cover
             print(f"[audio] music unavailable: {exc}")
 
@@ -342,6 +379,11 @@ class AudioEngine:
             pygame.mixer.music.stop()
         except pygame.error:
             pass
+
+    def set_volume(self, value: float) -> None:
+        """Set the master volume (0.0-1.0); composes with mute."""
+        self.volume = min(1.0, max(0.0, float(value)))
+        self._apply_volume()
 
     def toggle_mute(self) -> bool:
         """Flip the mute state; returns the new muted flag."""

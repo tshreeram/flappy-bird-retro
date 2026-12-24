@@ -14,14 +14,17 @@ from __future__ import annotations
 import enum
 import json
 import math
-from typing import Optional
+from typing import Optional, Tuple
 
 import pygame
 
 from . import art
 from . import constants as C
+from . import skins
 from .audio import AudioEngine
+from .daynight import SkyCycle, pick_start_phase
 from .entities import Bird, Ground, PipeManager, Scenery
+from .particles import ParticleSystem
 
 
 class State(enum.Enum):
@@ -48,9 +51,18 @@ class Game:
         pygame.init()
         pygame.display.set_caption(C.WINDOW_CAPTION)
 
+        # --- persistence ---------------------------------------------------
+        self.best, self.mode, self.profile = self._load_profile()
+        self.audio.set_volume(self.profile["volume"])
+
         # --- presentation assets (all procedural, generated once) ----------
-        self.bird_frames = art.make_bird_frames()
-        self.sky = art.make_sky()
+        self.bird_frames = art.make_bird_frames(
+            skins.resolve_palette(self.profile))
+        self.stars = art.make_stars()
+        self.moon = art.make_moon()
+        self.coin_sprite = art.make_coin()
+        self._tint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+        self._bright = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self.skyline = art.make_skyline()
         self.bushes = art.make_bushes()
         self.ground_tile = art.make_ground_tile()
@@ -71,7 +83,7 @@ class Game:
 
         # --- entities ------------------------------------------------------
         self.bird = Bird()
-        self.pipes = PipeManager()
+        self.pipes = PipeManager(self.mode)
         self.ground = Ground()
         self.scenery = Scenery()
 
@@ -80,28 +92,45 @@ class Game:
         self.paused = False
         self.time = 0.0
         self.score = 0
-        self.best = self._load_best()
         self.new_best = False
-        self.flash = 0.0            # white death flash (0..1)
         self.death_timer = 0.0
         self.panel_t = 0.0          # game-over panel slide-in progress
+        self.sky_cycle = SkyCycle()
+        self.hit_stop = 0.0         # death freeze-frame remaining (s)
+        self.shake = 0.0            # death screen-shake remaining (s)
+        self.particles = ParticleSystem()
+        self.skin_notice = ""       # transient "NEED n COINS" rejection
+        self.skin_notice_t = 0.0    # when the notice expires
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
 
     # ------------------------------------------------------------------ save
 
-    def _load_best(self) -> int:
+    def _load_profile(self) -> Tuple[int, str, dict]:
         try:
             with open(C.BEST_SCORE_FILE, "r", encoding="utf-8") as fh:
-                return int(json.load(fh).get("best", 0))
+                data = json.load(fh)
         except (OSError, ValueError, json.JSONDecodeError):
-            return 0
+            data = {}
+        try:
+            best = max(0, int(data.get("best", 0)))
+        except (TypeError, ValueError):
+            best = 0
+        mode = data.get("mode", C.DEFAULT_DIFFICULTY)
+        if mode not in C.DIFFICULTIES:
+            mode = C.DEFAULT_DIFFICULTY
+        return best, mode, skins.validate_profile(data)
 
-    def _save_best(self) -> None:
+    def _save_profile(self) -> None:
         try:
             with open(C.BEST_SCORE_FILE, "w", encoding="utf-8") as fh:
-                json.dump({"best": self.best}, fh)
+                json.dump({"best": self.best, "mode": self.mode,
+                           "coins": self.profile["coins"],
+                           "owned": self.profile["owned"],
+                           "skin": self.profile["skin"],
+                           "volume": self.profile["volume"],
+                           "brightness": self.profile["brightness"]}, fh)
         except OSError:
             pass
 
@@ -111,9 +140,12 @@ class Game:
         self.bird = Bird()
         self.pipes.reset()
         self.ground = Ground()
+        self.sky_cycle = SkyCycle(pick_start_phase(self.pipes.rng))
+        self.hit_stop = 0.0
+        self.shake = 0.0
+        self.particles.clear()
         self.score = 0
         self.new_best = False
-        self.flash = 0.0
         self.death_timer = 0.0
         self.panel_t = 0.0
 
@@ -130,23 +162,74 @@ class Game:
 
     def _start_playing(self) -> None:
         self.state = State.PLAYING
+        self._flap()
+
+    def _flap(self) -> None:
         self.bird.flap()
         self.audio.play_flap()
+        self.particles.burst_puff(self.bird.x - 5.0, self.bird.y + 5.0)
 
     def _die(self) -> None:
         self.state = State.DYING
         self.death_timer = 0.5
-        self.flash = 1.0
+        self.hit_stop = C.HIT_STOP_TIME
+        self.shake = C.SHAKE_TIME
+        self.particles.burst_feathers(self.bird.x, self.bird.y)
         self.audio.play_hit()
         if self.score > self.best:
             self.best = self.score
             self.new_best = True
-            self._save_best()
+            self._save_profile()
 
     def _enter_game_over(self) -> None:
         self.state = State.GAME_OVER
         self.panel_t = 0.0
-        self.audio.play_swoosh()
+        self.audio.play_gameover()
+
+    def _cycle_mode(self, direction: int) -> None:
+        """Switch the difficulty preset from the menu (wraps both ways)."""
+        order = C.DIFFICULTY_ORDER
+        idx = order.index(self.mode)
+        self.mode = order[(idx + direction) % len(order)]
+        self.pipes.set_difficulty(self.mode)
+        self._save_profile()
+        self.audio.play_blip()
+
+    def _apply_skin(self) -> None:
+        """Rebuild the bird frames with the selected skin's palette."""
+        self.bird_frames = art.make_bird_frames(
+            skins.resolve_palette(self.profile))
+
+    def _cycle_skin(self, direction: int) -> None:
+        """Preview the next skin; unowned ones auto-buy when affordable.
+
+        An unaffordable skin stays selected as a cosmetic preview with a
+        NEED notice; validate_profile drops unowned selections on reload.
+        """
+        new_id = skins.cycle_skin(self.profile, direction)
+        if new_id not in self.profile["owned"]:
+            if skins.can_afford(self.profile, new_id):
+                skins.buy(self.profile, new_id)
+            else:
+                cost = skins.get_skin(new_id)["cost"]
+                self.skin_notice = f"NEED {cost} COINS"
+                self.skin_notice_t = self.time + 1.2
+        self._apply_skin()
+        self._save_profile()
+        self.audio.play_blip()
+
+    def _adjust_volume(self, delta: float) -> None:
+        """Nudge the master volume by ``delta`` (0.0-1.0) and persist it."""
+        self.profile["volume"] = round(
+            min(1.0, max(0.0, self.profile["volume"] + delta)), 2)
+        self.audio.set_volume(self.profile["volume"])
+        self._save_profile()
+
+    def _adjust_brightness(self, delta: float) -> None:
+        """Nudge the screen brightness by ``delta`` (0.5-1.5) and persist."""
+        self.profile["brightness"] = round(
+            min(1.5, max(0.5, self.profile["brightness"] + delta)), 2)
+        self._save_profile()
 
     # ----------------------------------------------------------------- input
 
@@ -159,14 +242,27 @@ class Game:
         elif self.state is State.READY:
             self._start_playing()
         elif self.state is State.PLAYING:
-            self.bird.flap()
-            self.audio.play_flap()
+            self._flap()
         elif self.state is State.GAME_OVER:
             self._enter_ready()
         # DYING ignores input, like the original.
 
     def _handle_key(self, key: int) -> None:
-        if key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+        if self.paused:
+            # Settings overlay owns the arrows; P / ESC close it.
+            if key in (pygame.K_LEFT, pygame.K_RIGHT):
+                self._adjust_volume(-0.1 if key == pygame.K_LEFT else 0.1)
+                return
+            if key in (pygame.K_UP, pygame.K_DOWN):
+                self._adjust_brightness(0.1 if key == pygame.K_UP else -0.1)
+                return
+            if key in (pygame.K_p, pygame.K_ESCAPE):
+                self.paused = False
+                return
+        if key in (pygame.K_UP, pygame.K_DOWN) \
+                and self.state is State.MENU:
+            self._cycle_skin(-1 if key == pygame.K_UP else 1)
+        elif key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
             self.action()
         elif key == pygame.K_ESCAPE:
             if self.state is State.MENU:
@@ -174,12 +270,13 @@ class Game:
             if self.state is not State.DYING:
                 self._enter_menu()
         elif key == pygame.K_p:
-            if self.state is State.PLAYING:
-                self.paused = not self.paused
-            elif self.paused:
-                self.paused = False
+            if self.state in (State.MENU, State.PLAYING):
+                self.paused = True
         elif key == pygame.K_m:
             self.audio.toggle_mute()
+        elif key in (pygame.K_LEFT, pygame.K_RIGHT) \
+                and self.state is State.MENU:
+            self._cycle_mode(-1 if key == pygame.K_LEFT else 1)
         elif key == pygame.K_r and self.state is State.GAME_OVER:
             self._enter_ready()
 
@@ -198,8 +295,16 @@ class Game:
         """Advance the simulation by ``dt`` seconds (fixed step)."""
         if self.paused:
             return
+        if self.shake > 0.0:
+            self.shake = max(0.0, self.shake - dt)
+        if self.hit_stop > 0.0:
+            self.hit_stop = max(0.0, self.hit_stop - dt)
+            return
         self.time += dt
-        self.flash = max(0.0, self.flash - dt * 3.0)
+        self.sky_cycle.update(dt, self.score)
+        self.particles.update(dt)
+        if self.skin_notice and self.time >= self.skin_notice_t:
+            self.skin_notice = ""
 
         if self.state in (State.MENU, State.READY):
             # Bird hovers in place; nothing else moves.
@@ -213,14 +318,22 @@ class Game:
 
     def _update_playing(self, dt: float) -> None:
         self.bird.update(dt)
-        self.pipes.update(dt)
-        self.ground.update(dt)
-        self.scenery.update(dt)
+        self.pipes.update(dt, self.score)
+        self.ground.update(dt, self.pipes.speed)
+        self.scenery.update(dt, self.pipes.speed)
 
         gained = self.pipes.check_scored(self.bird.x)
         if gained:
             self.score += gained
             self.audio.play_score()
+
+        for coin in self.pipes.coins:
+            if not coin.collected and coin.collides_with(*self.bird.hitbox):
+                coin.collected = True
+                self.profile["coins"] += 1
+                self.particles.burst_sparkle(coin.x, coin.y)
+                self._save_profile()
+                self.audio.play_coin()
 
         # Ground collision.
         if self.bird.y + C.BIRD_HITBOX_R >= C.GROUND_Y:
@@ -282,15 +395,30 @@ class Game:
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "BIRD", 2, (C.VIRT_W / 2, 62),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, f"BEST {self.best}", 1,
+        skin = skins.get_skin(self.profile["skin"])
+        skin_label = f"SKIN: {skin['name']}"
+        if self.profile["skin"] not in self.profile["owned"]:
+            skin_label += f" ({skin['cost']})"
+        art.draw_text(self.canvas,
+                      f"BEST {self.best}   COINS {self.profile['coins']}", 1,
+                      (C.VIRT_W / 2, 140), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, f"MODE: {C.MODE_LABELS[self.mode]}", 1,
                       (C.VIRT_W / 2, 152), art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "SPACE OR CLICK - FLAP", 1,
-                      (C.VIRT_W / 2, 166), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, skin_label, 1,
+                      (C.VIRT_W / 2, 164), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        if self.skin_notice:
+            art.draw_text(self.canvas, self.skin_notice, 1,
+                          (C.VIRT_W / 2, 174), art.TEXT_RED,
+                          art.TEXT_BLACK, 1)
+        else:
+            art.draw_text(self.canvas, "ARROWS-MODE UP/DN-SKIN", 1,
+                          (C.VIRT_W / 2, 174), art.TEXT_GRAY,
+                          art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "P PAUSE   M MUTE", 1,
-                      (C.VIRT_W / 2, 178), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                      (C.VIRT_W / 2, 184), art.TEXT_WHITE, art.TEXT_BLACK, 1)
         if int(self.time * 2) % 2 == 0:  # blink
             art.draw_text(self.canvas, "PRESS SPACE OR CLICK", 1,
-                          (C.VIRT_W / 2, 192), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+                          (C.VIRT_W / 2, 194), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_ready(self) -> None:
         art.draw_text(self.canvas, "GET READY", 1, (C.VIRT_W / 2, 56),
@@ -301,6 +429,9 @@ class Game:
     def _draw_score_hud(self) -> None:
         art.draw_text(self.canvas, str(self.score), 2, (C.VIRT_W / 2, 22),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        self.canvas.blit(self.coin_sprite, (C.VIRT_W - 30, 6))
+        art.draw_text(self.canvas, str(self.profile["coins"]), 1,
+                      (C.VIRT_W - 12, 10), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_game_over(self) -> None:
         offset = int((1.0 - _ease_out_cubic(self.panel_t)) * -160)
@@ -349,23 +480,47 @@ class Game:
         overlay = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 140))
         self.canvas.blit(overlay, (0, 0))
-        art.draw_text(self.canvas, "PAUSED", 1, (C.VIRT_W / 2, 112),
+        cx = C.VIRT_W / 2
+        art.draw_text(self.canvas, "PAUSED", 1, (cx, 100),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
-        art.draw_text(self.canvas, "PRESS P TO RESUME", 1,
-                      (C.VIRT_W / 2, 134), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas,
+                      f"VOLUME {round(self.profile['volume'] * 100)}%", 1,
+                      (cx, 116), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas,
+                      f"BRIGHTNESS {round(self.profile['brightness'] * 100)}%",
+                      1, (cx, 128), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "LEFT/RIGHT-VOL", 1, (cx, 146),
+                      art.TEXT_GRAY, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "UP/DN-BRIGHT", 1, (cx, 158),
+                      art.TEXT_GRAY, art.TEXT_BLACK, 1)
+        art.draw_text(self.canvas, "P-RESUME", 1, (cx, 170),
+                      art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def draw(self) -> None:
         c = self.canvas
-        c.blit(self.sky, (0, 0))
+        c.fill(self.sky_cycle.sky)
+        if self.sky_cycle.night > 0.01:
+            self.stars.set_alpha(int(255 * self.sky_cycle.night))
+            c.blit(self.stars, (0, 0))
+            self.moon.set_alpha(int(255 * self.sky_cycle.night))
+            c.blit(self.moon, C.MOON_POS)
         self.scenery.draw(c, self.skyline, self.bushes)
 
         if self.state in (State.READY, State.PLAYING, State.DYING,
                           State.GAME_OVER):
             for pair in self.pipes.pairs:
                 pair.draw(c)
+            for coin in self.pipes.coins:
+                if not coin.collected:
+                    coin.draw(c, self.coin_sprite)
 
         self.ground.draw(c, self.ground_tile)
         self._draw_bird()
+        self.particles.draw(c)
+
+        if self.sky_cycle.tint_alpha > 0:
+            self._tint.fill((*self.sky_cycle.tint, self.sky_cycle.tint_alpha))
+            c.blit(self._tint, (0, 0))
 
         if self.state is State.MENU:
             self._draw_menu()
@@ -377,11 +532,6 @@ class Game:
             self._draw_score_hud()
             self._draw_game_over()
 
-        if self.flash > 0:
-            flash = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
-            flash.fill((255, 255, 255, int(255 * self.flash)))
-            c.blit(flash, (0, 0))
-
         if self.paused:
             self._draw_pause_overlay()
 
@@ -389,9 +539,24 @@ class Game:
             art.draw_text(c, "MUTED", 1, (16, 8), art.TEXT_GRAY,
                           art.TEXT_BLACK, 1)
 
+        b = self.profile["brightness"]
+        if b != 1.0:
+            if b < 1.0:
+                self._bright.fill((0, 0, 0, int((1.0 - b) * 255)))
+            else:
+                self._bright.fill((255, 255, 255, int((b - 1.0) * 170)))
+            c.blit(self._bright, (0, 0))
+
         # Present: nearest-neighbour upscale + optional CRT scanlines.
+        # Death shake offsets the whole presented frame.
+        ox = oy = 0
+        if self.shake > 0.0:
+            amp = 5.0 * self.shake / C.SHAKE_TIME
+            ox = int(round(math.sin(self.time * 91.0) * amp))
+            oy = int(round(math.cos(self.time * 77.0) * amp * 0.6))
+        self.screen.fill(art.PANEL_BORDER)
         self.screen.blit(
-            pygame.transform.scale(c, (C.WINDOW_W, C.WINDOW_H)), (0, 0)
+            pygame.transform.scale(c, (C.WINDOW_W, C.WINDOW_H)), (ox, oy)
         )
         if C.CRT_SCANLINES:
             self.screen.blit(self.scanlines, (0, 0))

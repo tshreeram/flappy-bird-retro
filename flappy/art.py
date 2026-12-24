@@ -58,6 +58,10 @@ TEXT_BLACK = (12, 10, 10)
 TEXT_GRAY = (122, 122, 130)
 CLOUD = (241, 242, 243)
 
+COIN = (255, 204, 41)
+COIN_RIM = (160, 110, 10)
+COIN_SHINE = (255, 244, 180)
+
 MEDAL_COLORS: Dict[str, Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = {
     "bronze": ((205, 127, 50), (140, 82, 30)),
     "silver": ((192, 192, 192), (118, 118, 126)),
@@ -107,27 +111,33 @@ def _apply_wing(rows: List[str], r0: int, c0: int, c1: int) -> List[str]:
     return ["".join(r) for r in out]
 
 
-def _sprite(rows: List[str]) -> pygame.Surface:
+def _sprite(rows: List[str],
+            palette: Optional[Dict[str, Tuple[int, int, int]]] = None
+            ) -> pygame.Surface:
     """Build a transparent surface from an ASCII pixel map."""
+    pal = _BIRD_PALETTE if palette is None else palette
     surf = pygame.Surface((C.BIRD_W, C.BIRD_H), pygame.SRCALPHA)
     for y, row in enumerate(rows[: C.BIRD_H]):
         for x, ch in enumerate(row.ljust(C.BIRD_W, ".")[: C.BIRD_W]):
-            colour = _BIRD_PALETTE.get(ch)
+            colour = pal.get(ch)
             if colour is not None:
                 surf.set_at((x, y), colour)
     return surf
 
 
-def make_bird_frames() -> List[pygame.Surface]:
+def make_bird_frames(
+        palette: Optional[Dict[str, Tuple[int, int, int]]] = None
+) -> List[pygame.Surface]:
     """Return the three wing-position frames: ``[mid, up, down]``.
 
     The game cycles them in the order ``up -> mid -> down -> mid`` for a
-    classic flap animation.
+    classic flap animation.  ``palette`` overrides the bird colours
+    (see :func:`flappy.skins.resolve_palette`); ``None`` keeps classic.
     """
     return [
-        _sprite(_apply_wing(_BIRD_BASE, 5, 4, 7)),   # mid
-        _sprite(_apply_wing(_BIRD_BASE, 2, 3, 5)),   # up
-        _sprite(_apply_wing(_BIRD_BASE, 7, 4, 7)),   # down
+        _sprite(_apply_wing(_BIRD_BASE, 5, 4, 7), palette),   # mid
+        _sprite(_apply_wing(_BIRD_BASE, 2, 3, 5), palette),   # up
+        _sprite(_apply_wing(_BIRD_BASE, 7, 4, 7), palette),   # down
     ]
 
 
@@ -135,10 +145,37 @@ def make_bird_frames() -> List[pygame.Surface]:
 # Environment
 # --------------------------------------------------------------------------
 
-def make_sky() -> pygame.Surface:
-    """Flat retro sky (the parallax layers provide the depth)."""
-    surf = pygame.Surface((C.VIRT_W, C.VIRT_H))
-    surf.fill(C.SKY_COLOR)
+def make_stars() -> pygame.Surface:
+    """Sparse pixel-star field for the night sky (transparent background)."""
+    surf = pygame.Surface((C.VIRT_W, 100), pygame.SRCALPHA)
+    rng = random.Random(99)
+    for _ in range(28):
+        x = rng.randint(2, C.VIRT_W - 3)
+        y = rng.randint(2, 96)
+        colour = WHITE if rng.random() < 0.8 else (255, 236, 39)
+        surf.set_at((x, y), colour)
+        if rng.random() < 0.25:          # a few brighter 2px stars
+            surf.set_at((x + 1, y), colour)
+            surf.set_at((x, y + 1), colour)
+    return surf
+
+
+def make_moon() -> pygame.Surface:
+    """Small pixel-art full moon with craters (transparent background)."""
+    surf = pygame.Surface((12, 12), pygame.SRCALPHA)
+    pygame.draw.circle(surf, WHITE, (6, 6), 5)
+    for cx, cy in ((4, 4), (7, 7), (5, 8)):
+        pygame.draw.circle(surf, (214, 216, 222), (cx, cy), 1)
+    return surf
+
+
+def make_coin() -> pygame.Surface:
+    """Small pixel-art coin with a rim and shine (transparent background)."""
+    surf = pygame.Surface((8, 8), pygame.SRCALPHA)
+    pygame.draw.circle(surf, COIN_RIM, (4, 4), 4)
+    pygame.draw.circle(surf, COIN, (4, 4), 3)
+    surf.set_at((3, 3), COIN_SHINE)
+    surf.set_at((3, 2), COIN_SHINE)
     return surf
 
 
@@ -341,6 +378,7 @@ _FONT_5X7: Dict[str, Tuple[str, ...]] = {
     "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
     "'": ("00100", "00100", "00000", "00000", "00000", "00000", "00000"),
     "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "%": ("11001", "11010", "00100", "01000", "10000", "00011", "00011"),
     "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
     ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
 }

@@ -58,9 +58,48 @@ PIPE_CAP_H = 13.0           # pipe cap height
 PIPE_CAP_OVER = 3.0         # cap overhang per side (cap is wider than body)
 PIPE_GAP = 52.0             # vertical opening between the pipe caps
 PIPE_GAP_MARGIN = 24.0      # keep the gap away from the sky / ground edges
+COIN_R = 4.0                # collectible coin radius (pickup hitbox)
+COIN_CHANCE = 0.35          # probability a spawned pipe pair carries a coin
+HIT_STOP_TIME = 0.09        # freeze-frame on death (impact feel)
+SHAKE_TIME = 0.3            # screen-shake duration after death
 FIRST_PIPE_X = 136.0        # pipe position on the "Get Ready" screen; placed
                             # far enough right to give ~0.8 s of reaction time
-                            # after the first tap (pipe slides in from the edge)
+                            # -------------------------------------------------------------- difficulty --
+# Presets scale pipe speed and gap size with the run's score.  ``speed0`` /
+# ``gap0`` are the values at score 0; ``speed_ramp`` / ``gap_ramp`` are the
+# per-point changes, clamped by the ``*_max`` / ``*_min`` bounds.
+DIFFICULTIES = {
+    "chill":  {"speed0": 66.0, "speed_max": 100.0, "gap0": 58.0,
+               "gap_min": 46.0, "speed_ramp": 0.8, "gap_ramp": 0.35},
+    "normal": {"speed0": PIPE_SPEED, "speed_max": 118.0, "gap0": PIPE_GAP,
+               "gap_min": 40.0, "speed_ramp": 1.2, "gap_ramp": 0.5},
+    "insane": {"speed0": 92.0, "speed_max": 150.0, "gap0": 46.0,
+               "gap_min": 34.0, "speed_ramp": 1.8, "gap_ramp": 0.7},
+}
+DIFFICULTY_ORDER = ("chill", "normal", "insane")
+DEFAULT_DIFFICULTY = "normal"
+MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
+
+# --------------------------------------------------------------- day/night --
+# The sky advances through DAY_NIGHT_PHASES every DAY_NIGHT_PERIOD points.
+DAY_NIGHT_PERIOD = 10         # score points per phase
+DAY_NIGHT_BLEND = 1.6         # seconds to ease into a new phase
+DAY_NIGHT_PHASES = ("day", "dusk", "night", "dawn")
+# A run starts on a weighted-random phase; day is the most common start.
+START_PHASE_WEIGHTS = (0.50, 1 / 6, 1 / 6, 1 / 6)
+PHASE_SKY = {                 # PICO-8 palette
+    "day":   (41, 173, 255),   # = SKY_COLOR
+    "dusk":  (131, 118, 156),
+    "night": (29, 43, 83),
+    "dawn":  (255, 204, 170),
+}
+PHASE_TINT = {                # (rgb, alpha) wash over the whole world
+    "day":   ((0, 0, 0), 0),
+    "dusk":  ((131, 118, 156), 45),
+    "night": ((29, 43, 83), 95),
+    "dawn":  ((255, 204, 170), 30),
+}
+MOON_POS = (118, 18)          # top-right anchor for the night moon sprite
 
 # --------------------------------------------------------------- parallax --
 SKYLINE_SPEED_FACTOR = 0.30   # distant city scroll factor

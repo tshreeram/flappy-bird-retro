@@ -1,0 +1,214 @@
+"""Headless tests for skin data and profile persistence (:mod:`flappy.skins`).
+
+Covers the default profile shape, JSON load/save round-trips (including
+missing and corrupt files), palette resolution, buying and skin cycling.
+Runs standalone:
+
+    python tests/test_skins.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from flappy import art  # noqa: E402
+from flappy import skins  # noqa: E402
+
+FAILURES: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    status = "PASS" if cond else "FAIL"
+    print(f"  [{status}] {name}" + (f" - {detail}" if detail and not cond else ""))
+    if not cond:
+        FAILURES.append(name)
+
+
+def temp_path(name: str) -> Path:
+    return Path(tempfile.mkdtemp(prefix="flappy_skins_")) / name
+
+
+def test_skin_data() -> None:
+    print("skin data")
+    ids = [skin["id"] for skin in skins.SKINS]
+    check("five skins in order",
+          ids == ["classic", "shadow", "robin", "gold", "mint"],
+          f"ids={ids}")
+    check("get_skin finds classic", skins.get_skin("classic") is not None)
+    check("get_skin unknown returns None", skins.get_skin("nope") is None)
+
+
+def test_default_profile() -> None:
+    print("default profile")
+    profile = skins.default_profile()
+    check("default coins is 0", profile["coins"] == 0,
+          f"coins={profile['coins']}")
+    check("default owned is classic", profile["owned"] == ["classic"],
+          f"owned={profile['owned']}")
+    check("default skin is classic", profile["skin"] == "classic",
+          f"skin={profile['skin']}")
+
+
+def test_load_missing_file() -> None:
+    print("load: missing file")
+    profile = skins.load_profile(temp_path("no_such_profile.json"))
+    check("missing file returns defaults",
+          profile == skins.default_profile(), f"profile={profile}")
+
+
+def test_load_corrupt_json() -> None:
+    print("load: corrupt json")
+    path = temp_path("corrupt.json")
+    path.write_text("{ this is not valid json !!")
+    profile = skins.load_profile(path)
+    check("corrupt json returns defaults",
+          profile == skins.default_profile(), f"profile={profile}")
+
+
+def test_save_load_roundtrip() -> None:
+    print("save / load round-trip")
+    path = temp_path("profile.json")
+    profile = skins.default_profile()
+    profile["coins"] = 42
+    profile["owned"] = ["classic", "gold"]
+    profile["skin"] = "gold"
+    skins.save_profile(path, profile)
+    loaded = skins.load_profile(path)
+    check("coins survive round-trip", loaded["coins"] == 42,
+          f"coins={loaded['coins']}")
+    check("owned survives round-trip", loaded["owned"] == ["classic", "gold"],
+          f"owned={loaded['owned']}")
+    check("skin survives round-trip", loaded["skin"] == "gold",
+          f"skin={loaded['skin']}")
+
+
+def test_load_repairs_bad_fields() -> None:
+    print("load: field validation")
+    path = temp_path("bad_fields.json")
+    path.write_text('{"coins": -5, "owned": "not a list", "skin": "mint"}')
+    profile = skins.load_profile(path)
+    check("negative coins fall back to 0", profile["coins"] == 0,
+          f"coins={profile['coins']}")
+    check("bad owned falls back to classic", profile["owned"] == ["classic"],
+          f"owned={profile['owned']}")
+    check("unowned skin selection falls back", profile["skin"] == "classic",
+          f"skin={profile['skin']}")
+
+
+def test_resolve_palette() -> None:
+    print("palette resolution")
+    classic = skins.default_profile()
+    palette = skins.resolve_palette(classic)
+    check("classic palette equals base palette",
+          palette == dict(art._BIRD_PALETTE))
+    palette["y"] = (0, 0, 0)
+    check("resolve returns a copy", art._BIRD_PALETTE["y"] == art.BODY,
+          f"y={art._BIRD_PALETTE['y']}")
+
+    shadow = skins.default_profile()
+    shadow["owned"].append("shadow")
+    shadow["skin"] = "shadow"
+    palette = skins.resolve_palette(shadow)
+    check("shadow overrides y", palette["y"] == (64, 60, 78),
+          f"y={palette['y']}")
+    check("shadow keeps untouched keys", palette["k"] == art.PUPIL,
+          f"k={palette['k']}")
+
+    unknown = skins.default_profile()
+    unknown["skin"] = "nope"
+    check("unknown skin falls back to base palette",
+          skins.resolve_palette(unknown) == dict(art._BIRD_PALETTE))
+
+
+def test_buy() -> None:
+    print("buying")
+    profile = skins.default_profile()
+    profile["coins"] = 60
+    check("can_afford true when rich enough",
+          skins.can_afford(profile, "shadow") is True)
+    ok = skins.buy(profile, "shadow")
+    check("buy succeeds", ok is True)
+    check("coins deducted on buy", profile["coins"] == 35,
+          f"coins={profile['coins']}")
+    check("skin added to owned", "shadow" in profile["owned"],
+          f"owned={profile['owned']}")
+    check("skin selected on buy", profile["skin"] == "shadow",
+          f"skin={profile['skin']}")
+
+    poor = skins.default_profile()
+    poor["coins"] = 10
+    before = dict(poor, owned=list(poor["owned"]))
+    check("can_afford false when poor",
+          skins.can_afford(poor, "robin") is False)
+    ok = skins.buy(poor, "robin")
+    check("unaffordable buy returns False", ok is False)
+    check("unaffordable buy mutates nothing", poor == before,
+          f"profile={poor}")
+
+    rich = skins.default_profile()
+    rich["coins"] = 1000
+    ok = skins.buy(rich, "classic")
+    check("already-owned buy returns False", ok is False)
+    check("already-owned buy leaves coins", rich["coins"] == 1000,
+          f"coins={rich['coins']}")
+    check("already-owned buy leaves selection", rich["skin"] == "classic",
+          f"skin={rich['skin']}")
+
+
+def test_cycle_skin() -> None:
+    print("skin cycling")
+    ids = [skin["id"] for skin in skins.SKINS]
+    profile = skins.default_profile()
+    profile["coins"] = 77
+
+    nxt = skins.cycle_skin(profile, 1)
+    check("cycle forward selects next skin", nxt == ids[1]
+          and profile["skin"] == ids[1], f"skin={profile['skin']}")
+
+    profile["skin"] = ids[-1]
+    nxt = skins.cycle_skin(profile, 1)
+    check("forward wraps from last to first", nxt == ids[0]
+          and profile["skin"] == ids[0], f"skin={profile['skin']}")
+    nxt = skins.cycle_skin(profile, -1)
+    check("backward wraps from first to last", nxt == ids[-1]
+          and profile["skin"] == ids[-1], f"skin={profile['skin']}")
+    check("cycle always returns a valid id", nxt in ids, f"id={nxt}")
+    check("cycle does not change coins", profile["coins"] == 77,
+          f"coins={profile['coins']}")
+    check("cycle does not change owned", profile["owned"] == ["classic"],
+          f"owned={profile['owned']}")
+
+
+def main() -> int:
+    try:
+        test_skin_data()
+        test_default_profile()
+        test_load_missing_file()
+        test_load_corrupt_json()
+        test_save_load_roundtrip()
+        test_load_repairs_bad_fields()
+        test_resolve_palette()
+        test_buy()
+        test_cycle_skin()
+    except Exception as exc:  # noqa: BLE001
+        print(f"  [FAIL] unexpected exception: {exc!r}")
+        FAILURES.append("unexpected exception")
+
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} FAILURE(S): {', '.join(FAILURES)}")
+        return 1
+    print("All skin/profile tests passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
