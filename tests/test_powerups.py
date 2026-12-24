@@ -83,7 +83,8 @@ def test_pickup_replaces_active_slot() -> None:
     g = make_game()
     start_playing(g)
     isolate_pipes(g)
-    g.pipes.powerups.append(PowerUp(g.bird.x, g.bird.y, "shield"))
+    shield = PowerUp(g.bird.x, g.bird.y, "shield")
+    g.pipes.powerups.append(shield)
     g.update(C.PHYSICS_STEP)
     check("pickup activates the shield",
           g.powerup is not None and g.powerup[0] == "shield",
@@ -92,13 +93,17 @@ def test_pickup_replaces_active_slot() -> None:
           g.powerup is not None
           and abs(g.powerup[1] - (g.time + C.POWERUP_TIMES["shield"])) < 1e-9,
           f"powerup={g.powerup}")
-    g.pipes.powerups.append(PowerUp(g.bird.x, g.bird.y, "double"))
+    double = PowerUp(g.bird.x, g.bird.y, "double")
+    g.pipes.powerups.append(double)
     g.update(C.PHYSICS_STEP)
     check("new pickup replaces the active one", g.powerup[0] == "double",
           f"powerup={g.powerup}")
+    # Assert on the two added pickups by reference: the forced-empty
+    # pairs list also spawns background pickups at x=400 that the
+    # unseeded roll may leave uncollected.
     check("collected pickups are consumed",
-          all(p.collected for p in g.pipes.powerups),
-          f"list={[(p.kind, p.collected) for p in g.pipes.powerups]}")
+          shield.collected and double.collected,
+          f"shield={shield.collected} double={double.collected}")
 
 
 def test_shield_survives_one_hit() -> None:
@@ -230,7 +235,8 @@ def test_save_schema_unchanged() -> None:
     saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
     check("save keys unchanged",
           set(saved) == {"best", "mode", "scores", "stats",
-                         "coins", "owned", "skin", "volume", "brightness"},
+                         "coins", "owned", "skin", "volume", "brightness",
+                         "ghost"},
           f"keys={sorted(saved)}")
     check("power-up state not persisted", "powerup" not in saved)
     g2 = Game()      # validate_profile runs while loading the same file

@@ -15,7 +15,7 @@ import datetime
 import enum
 import json
 import math
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import pygame
 
@@ -142,7 +142,8 @@ class Game:
                            "owned": self.profile["owned"],
                            "skin": self.profile["skin"],
                            "volume": self.profile["volume"],
-                           "brightness": self.profile["brightness"]}, fh)
+                           "brightness": self.profile["brightness"],
+                           "ghost": self.profile["ghost"]}, fh)
         except OSError:
             pass
 
@@ -167,6 +168,12 @@ class Game:
         self.powerup = None
         self.invuln_until = -1.0
         self.audio.set_intensity(False)
+        # Ghost-replay recording for this run (promoted to the profile
+        # only when the run beats the best score).
+        self.ghost_frames: List[float] = []
+        self.ghost_flaps: List[int] = []
+        self.ghost_frame = 0        # physics frames completed this run
+        self.ghost_anim_t = 0.0     # wing-animation clock for replay
 
     def _enter_menu(self) -> None:
         self._reset_world()
@@ -192,6 +199,7 @@ class Game:
 
     def _flap(self) -> None:
         self.bird.flap()
+        self.ghost_flaps.append(self.ghost_frame)
         self.audio.play_flap()
         self.particles.burst_puff(self.bird.x - 5.0, self.bird.y + 5.0)
 
@@ -218,6 +226,14 @@ class Game:
         self.best = self.profile["scores"][0]["score"]
         self.new_best = self.score > prev_best
         self.last_rank = rank + 1 if rank < skins.MAX_SCORES else None
+        if self.new_best and self.ghost_frames:
+            # This run is the new benchmark: its replay becomes the ghost.
+            self.profile["ghost"] = {
+                "frames": list(self.ghost_frames),
+                "flaps": list(self.ghost_flaps),
+                "score": self.score,
+                "date": entry["date"],
+            }
         self._save_profile()
 
     def _die(self) -> None:
@@ -398,6 +414,10 @@ class Game:
         if kind == "slowmo":
             dt *= C.SLOWMO_SCALE
         self.bird.update(dt)
+        self.ghost_frame += 1
+        self.ghost_anim_t += dt
+        if len(self.ghost_frames) < C.GHOST_MAX_FRAMES:
+            self.ghost_frames.append(self.bird.y)
         self.pipes.update(dt, self.score)
         self.ground.update(dt, self.pipes.speed)
         self.scenery.update(dt, self.pipes.speed)
@@ -502,6 +522,31 @@ class Game:
             if score >= threshold:
                 return kind
         return None
+
+    def _draw_ghost(self) -> None:
+        """Translucent replay of the best run, aligned by frame number.
+
+        The ghost is not simulated and does not collide: it simply shows
+        where the bird was at this point of the benchmark run.  On frames
+        where the best run flapped, its wings snap up as an input echo.
+        """
+        if self.state is not State.PLAYING:
+            return
+        ghost = self.profile["ghost"]
+        if not ghost:
+            return
+        frames = ghost["frames"]
+        idx = self.ghost_frame
+        if idx >= len(frames):
+            return                       # the benchmark run is over
+        seq = (1, 0, 2, 1)               # same wing cycle as the live bird
+        frame = 1 if idx in ghost["flaps"] else \
+            seq[int(self.ghost_anim_t * 10.0) % 4]
+        img = self.bird_frames[frame].copy()
+        img.set_alpha(C.GHOST_ALPHA)
+        self.canvas.blit(img,
+                         img.get_rect(center=(int(C.BIRD_X),
+                                              int(frames[idx]))))
 
     def _draw_bird(self) -> None:
         if self.state is State.MENU:
@@ -703,6 +748,7 @@ class Game:
                     pickup.draw(c, self.powerup_sprites[pickup.kind])
 
         self.ground.draw(c, self.ground_tile)
+        self._draw_ghost()
         self._draw_bird()
         self.particles.draw(c)
 

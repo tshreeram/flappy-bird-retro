@@ -10,8 +10,10 @@ from __future__ import annotations
 import datetime
 import json
 from pathlib import Path
+from typing import Optional
 
 from .art import _BIRD_PALETTE
+from .constants import GHOST_MAX_FRAMES
 
 #: Leaderboard size and the date format stored with every score.
 MAX_SCORES = 10
@@ -49,7 +51,7 @@ def default_profile() -> dict:
     """A fresh profile for a new player."""
     return {"coins": 0, "owned": ["classic"], "skin": "classic",
             "volume": 1.0, "brightness": 1.0, "scores": [],
-            "stats": default_stats()}
+            "stats": default_stats(), "ghost": None}
 
 
 def default_stats() -> dict:
@@ -158,7 +160,38 @@ def validate_profile(raw: object) -> dict:
                 "date": datetime.date.today().strftime(DATE_FORMAT),
                 "mode": mode if isinstance(mode, str) else "normal",
             }]
+    profile["ghost"] = _clean_ghost(raw.get("ghost"))
     return profile
+
+
+def _clean_ghost(raw: object) -> Optional[dict]:
+    """Validate a saved ghost replay, returning None when unusable.
+
+    A ghost is ``{"frames": [y, ...], "flaps": [frame, ...], "score": n,
+    "date": "YYYY-MM-DD"}``: one bird altitude per recorded frame plus the
+    frames on which the best run flapped.  Anything malformed drops to
+    ``None`` - a missing ghost just means no race partner yet.
+    """
+    if not isinstance(raw, dict):
+        return None
+    frames = raw.get("frames")
+    flaps = raw.get("flaps")
+    if not isinstance(frames, list) or not frames \
+            or len(frames) > GHOST_MAX_FRAMES:
+        return None
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+               for v in frames):
+        return None
+    if not isinstance(flaps, list) or not all(
+            isinstance(v, int) and not isinstance(v, bool)
+            and 0 <= v < len(frames) for v in flaps):
+        return None
+    score = raw.get("score")
+    date = raw.get("date")
+    return {"frames": [float(v) for v in frames], "flaps": list(flaps),
+            "score": score if isinstance(score, int)
+            and not isinstance(score, bool) and score >= 0 else 0,
+            "date": date if _valid_date(date) else ""}
 
 
 def load_profile(path: Path | str) -> dict:
