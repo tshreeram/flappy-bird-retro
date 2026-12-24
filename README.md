@@ -1,5 +1,7 @@
 # FLAPPY BIRD — Retro Edition
 
+[![CI](https://github.com/tshreeram/flappy-bird-retro/actions/workflows/ci.yml/badge.svg)](https://github.com/tshreeram/flappy-bird-retro/actions/workflows/ci.yml)
+
 A retro Flappy Bird clone in pygame: chunky pixel-art sprites, a PICO-8
 palette, CRT scanlines, an original chiptune soundtrack and 8-bit SFX.
 All graphics and audio are generated procedurally at runtime, so the
