@@ -26,15 +26,15 @@ Status updates ship with the work: each row gains its commit when it lands.
 | 7 | Coins + skins | Coins float in pipe gaps, currency buys bird skins (palette swaps, hats) | shipped `e7fe27f`, `ac2dc6d`, preview fix `9abf54c` |
 | 8 | Power-ups | Shield (survive one hit), slow-mo, double score | shipped `7195883` |
 | 9 | Pipe variety | Oscillating pipes, drifting gaps at high scores | shipped `6a9a79c` |
-| 10 | More music | Menu theme + an intensity layer that kicks in at high scores. audio.py is a synth, so new tracks are cheap | partial: one calm track `034819d`; no menu theme, no intensity layer |
+| 10 | More music | Menu theme + an intensity layer that kicks in at high scores. audio.py is a synth, so new tracks are cheap | shipped `759a279`; menu rms=800/crest=10.17, intense rms=1305/crest=10.23 |
 | 11 | Achievements + stats | First flight, near misses, total pipes passed, playtime | shipped `1cb2c6e` |
 
 ## Big (weekend projects)
 
 | # | Feature | What it does | Status |
 |---|---------|--------------|--------|
-| 12 | Daily challenge | Date-seeded RNG so everyone gets the same run, shareable result code | open |
-| 13 | Ghost replay | Record inputs, race your best run as a ghost | open |
+| 12 | Daily challenge | Date-seeded RNG so everyone gets the same run, shareable result code | shipped `e9f1d08` |
+| 13 | Ghost replay | Record inputs, race your best run as a ghost | shipped `62dfa36` |
 | 14 | PyInstaller exe | Shareable with non-programmers, no venv needed | open |
 
 Also shipped outside this list, from playtest feedback: in-world coin draw
