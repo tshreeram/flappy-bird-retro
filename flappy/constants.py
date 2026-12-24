@@ -43,9 +43,12 @@ BIRD_X = 44                 # fixed horizontal position of the bird
 BIRD_W = 16                 # sprite size (virtual px)
 BIRD_H = 12
 BIRD_HITBOX_R = 5           # collision circle radius
+NEAR_MISS_PX = 15           # edge clearance below this counts as a near miss
 START_Y = 108               # bird altitude on the "Get Ready" screen
 GRAVITY = 830.0             # px / s^2
 FLAP_VELOCITY = -215.0      # px / s upward impulse applied by a flap
+GHOST_ALPHA = 110           # translucency of the best-run ghost bird
+GHOST_MAX_FRAMES = 120 * 180  # replay data cap: 3 minutes of physics frames
 MAX_FALL_SPEED = 330.0      # terminal velocity, px / s
 MENU_BOB_AMPLITUDE = 4.0    # idle hover animation (px)
 MENU_BOB_SPEED = 5.0        # idle hover animation (rad / s)
@@ -76,9 +79,11 @@ DIFFICULTIES = {
     "insane": {"speed0": 92.0, "speed_max": 150.0, "gap0": 46.0,
                "gap_min": 34.0, "speed_ramp": 1.8, "gap_ramp": 0.7},
 }
-DIFFICULTY_ORDER = ("chill", "normal", "insane")
+DAILY_MODE = "daily"         # fourth mode: date-seeded run on the normal preset
+DIFFICULTY_ORDER = ("chill", "normal", "insane", DAILY_MODE)
 DEFAULT_DIFFICULTY = "normal"
-MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
+MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE",
+               "daily": "DAILY"}
 
 # --------------------------------------------------------------- day/night --
 # The sky advances through DAY_NIGHT_PHASES every DAY_NIGHT_PERIOD points.
@@ -106,12 +111,32 @@ SKYLINE_SPEED_FACTOR = 0.30   # distant city scroll factor
 BUSH_SPEED_FACTOR = 0.60      # foreground bushes scroll factor
 CLOUD_SPEED_FACTOR = 0.15     # cloud drift factor
 
+# ----------------------------------------------------------------- gamepad --
+AXIS_DEADZONE = 0.3          # stick travel ignored near centre (-1.0..1.0)
+
+# ---------------------------------------------------------------- motion --
+OSCILLATE_SCORE = 20           # score at which new pipe pairs start drifting
+OSC_AMPLITUDE = 12.0           # vertical drift of the gap centre, px
+OSC_OMEGA = 1.5                # drift angular frequency, rad/s
+
+# -------------------------------------------------------------- power-ups --
+# A rare pickup can spawn in a pipe gap instead of a coin (one rng roll per
+# spawn decides both).  One power-up is active at a time; picking up another
+# replaces the current one.
+POWERUP_CHANCE = 0.06          # probability a spawned pipe pair carries one
+POWERUP_KINDS = ("shield", "slowmo", "double")
+POWERUP_TIMES = {"shield": 10.0, "slowmo": 5.0, "double": 5.0}
+SLOWMO_SCALE = 0.5             # world time scale while slow-mo is active
+SHIELD_INVULN_TIME = 1.0       # grace period after a shielded hit
+
 # ------------------------------------------------------------------- audio --
 SAMPLE_RATE = 22050
 MASTER_VOLUME = 0.7
 MUSIC_VOLUME = 0.22         # deliberately quiet - it plays under the SFX
 SFX_VOLUME = 0.75
 BPM = 118                   # chiptune loop tempo (calmer = less fatigue)
+BPM_MENU = 92               # slower tempo for the calm menu theme
+INTENSITY_SCORE = 30        # score at which the intense music layer engages
 
 # ------------------------------------------------------------------ medals --
 # (threshold, kind) ordered from best to worst.

@@ -177,6 +177,18 @@ def _sfx_coin(rng: "np.Generator") -> "np.ndarray":
     return out
 
 
+def _sfx_powerup(rng: "np.Generator") -> "np.ndarray":
+    """Power-up pickup: brighter four-note rising run (C6 E6 G6 C7)."""
+    out = np.zeros(int(0.36 * C.SAMPLE_RATE))
+    for i, freq in enumerate((1046.5, 1318.51, 1567.98, 2093.0)):
+        n = int(0.09 * C.SAMPLE_RATE)
+        seg = _osc("pulse25", _phase(freq, 0.09)) * _pluck(n, 8.0) * 0.5
+        s = int(i * 0.07 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
+
+
 def _sfx_blip(rng: "np.Generator") -> "np.ndarray":
     """Soft dry UI blip for menu switches (mode and skin cycles).
 
@@ -276,6 +288,95 @@ def _build_music(rng: "np.Generator") -> bytes:
     return _wav_bytes(mix)
 
 
+def _build_menu_music() -> bytes:
+    """Compose and render the calm menu theme.
+
+    Four bars of Am - F - C - G at :data:`constants.BPM_MENU`: a sparse
+    whole-note triangle lead (chord fifths), a soft half-note bass and no
+    percussion - the menu loop stays slower and quieter than gameplay.
+    The loop length is an exact multiple of the bar length.
+    """
+    sr = C.SAMPLE_RATE
+    eighth = 60.0 / C.BPM_MENU / 2.0
+
+    melody = ["E5", "C5", "G4", "B4"]     # chord fifths, one per bar
+    roots = ["A3", "F3", "C4", "G3"]
+
+    total = len(melody) * 8 * eighth
+    mix = np.zeros(int(total * sr))
+
+    def add(sig: "np.ndarray", t0: float) -> None:
+        s = int(t0 * sr)
+        e = min(s + len(sig), len(mix))
+        if s < len(mix):
+            mix[s:e] += sig[: e - s]
+
+    for bar in range(len(melody)):
+        t0 = bar * 8 * eighth
+        lead_n = int(eighth * 3.6 * sr)
+        lead = _osc("triangle", _phase(note_freq(melody[bar]), eighth * 3.6)) \
+            * _pluck(lead_n, 3.0) * 0.14
+        add(lead, t0)
+        for k in (0, 4):
+            bass_n = int(eighth * 3.6 * sr)
+            bass = _osc("triangle",
+                        _phase(note_freq(roots[bar]) / 2.0, eighth * 3.6)) \
+                * _pluck(bass_n, 4.0) * 0.11
+            add(bass, t0 + k * 4 * eighth)
+        stab_n = int(eighth * 1.4 * sr)
+        stab = _osc("pulse25", _phase(note_freq(roots[bar]), eighth * 1.4)) \
+            * _pluck(stab_n, 9.0) * 0.05
+        add(stab, t0 + 4 * eighth)
+
+    mix = _lowpass(mix, 2400.0, sr)
+    mix = np.tanh(mix * 1.15) * 0.75
+    return _wav_bytes(mix)
+
+
+def _build_intensity_layer(rng: "np.Generator") -> "np.ndarray":
+    """Render the percussive intensity bed for high scores.
+
+    Same tempo and loop length as :func:`_build_music` (8 bars at
+    :data:`constants.BPM`), so the layer can be started and stopped
+    mid-run over the calm track without a phase jump: 16th-note noise
+    hats, quarter-note triangle kicks and an eighth-note
+    A-minor-pentatonic arpeggio that sits inside every chord of the
+    gameplay progression.
+    """
+    sr = C.SAMPLE_RATE
+    eighth = 60.0 / C.BPM / 2.0
+    sixteenth = eighth / 2.0
+
+    total = 8 * 8 * eighth
+    mix = np.zeros(int(total * sr))
+
+    def add(sig: "np.ndarray", t0: float) -> None:
+        s = int(t0 * sr)
+        e = min(s + len(sig), len(mix))
+        if s < len(mix):
+            mix[s:e] += sig[: e - s]
+
+    arp = [440.00, 523.25, 587.33, 659.25, 783.99]  # A4 C5 D5 E5 G5
+    for i in range(8 * 8):
+        t0 = i * eighth
+        for j in range(2):
+            hn = int(sixteenth * 0.9 * sr)
+            hat = rng.standard_normal(hn) \
+                * _pluck(hn, 30.0) * (0.09 if j == 0 else 0.15)
+            add(hat, t0 + j * sixteenth)
+        if i % 2 == 0:
+            kn = int(0.09 * sr)
+            kick = _osc("triangle", _sweep_phase(130.0, 45.0, 0.09)) \
+                * _pluck(kn, 22.0) * 0.38
+            add(kick, t0)
+        an = int(eighth * 0.9 * sr)
+        arp_note = _osc("pulse25", _phase(arp[i % len(arp)], eighth * 0.9)) \
+            * _pluck(an, 11.0) * 0.125
+        add(arp_note, t0)
+
+    return _lowpass(mix, 3600.0, sr)
+
+
 # --------------------------------------------------------------------------
 # Engine
 # --------------------------------------------------------------------------
@@ -293,6 +394,11 @@ class AudioEngine:
         self.volume = 1.0
         self._sfx: Dict[str, pygame.mixer.Sound] = {}
         self._music_data: Optional[bytes] = None
+        self._menu_data: Optional[bytes] = None
+        self._intensity_data: Optional[bytes] = None
+        self._intensity_sound: Optional[pygame.mixer.Sound] = None
+        self._track: Optional[str] = None    # "menu" / "game" / None
+        self._intense = False
 
         try:
             pygame.mixer.pre_init(C.SAMPLE_RATE, -16, 1, 512)
@@ -311,10 +417,17 @@ class AudioEngine:
                 "blip": _sfx_blip,
                 "gameover": _sfx_gameover,
                 "coin": _sfx_coin,
+                "powerup": _sfx_powerup,
             }
             for name, build in builders.items():
                 self._sfx[name] = _make_sound(build(rng))
+            # Built in this order so the calm track keeps its exact rng
+            # stream (its rms/crest pins decode these bytes).
             self._music_data = _build_music(rng)
+            self._menu_data = _build_menu_music()
+            layer = _build_intensity_layer(rng)
+            self._intensity_data = _wav_bytes(layer)
+            self._intensity_sound = _make_sound(layer)
             self.available = True
             self._apply_volume()
         except Exception as exc:  # pragma: no cover - environment dependent
@@ -328,6 +441,9 @@ class AudioEngine:
         factor = (0.0 if self.muted else 1.0) * self.volume
         for sound in self._sfx.values():
             sound.set_volume(C.SFX_VOLUME * factor)
+        if self._intensity_sound is not None:
+            # The intensity bed is music, not an SFX: same music volume.
+            self._intensity_sound.set_volume(C.MUSIC_VOLUME * factor)
         if self.available:
             try:
                 pygame.mixer.music.set_volume(C.MUSIC_VOLUME * factor)
@@ -361,18 +477,71 @@ class AudioEngine:
     def play_coin(self) -> None:
         self.play("coin")
 
+    def play_powerup(self) -> None:
+        self.play("powerup")
+
     def start_music(self) -> None:
-        """Start the chiptune background loop (infinite, seamless)."""
+        """Start the calm gameplay loop from the top (infinite, seamless)."""
         if not self.available or self._music_data is None:
             return
         try:
             pygame.mixer.music.load(io.BytesIO(self._music_data))
             pygame.mixer.music.play(-1)
+            self._track = "game"
+            self._stop_intensity()
             self._apply_volume()
         except pygame.error as exc:  # pragma: no cover
             print(f"[audio] music unavailable: {exc}")
 
+    def play_menu_music(self) -> None:
+        """Start the calm menu theme; a no-op when it already plays."""
+        if not self.available or self._menu_data is None:
+            return
+        if self._track == "menu":
+            return
+        try:
+            pygame.mixer.music.load(io.BytesIO(self._menu_data))
+            pygame.mixer.music.play(-1)
+            self._track = "menu"
+            self._stop_intensity()
+            self._apply_volume()
+        except pygame.error as exc:  # pragma: no cover
+            print(f"[audio] menu music unavailable: {exc}")
+
+    def set_intensity(self, on: bool) -> None:
+        """Layer the percussive bed over the calm track (idempotent).
+
+        The layer sound loops on a mixer channel of its own choosing, so
+        the base track keeps playing seamlessly while the bed starts and
+        stops mid-run.  ``Sound.stop()`` only stops instances of this
+        Sound, so it can never cut an SFX short.
+        """
+        on = bool(on)
+        if on == self._intense:
+            return
+        self._intense = on
+        if not self.available or self._intensity_sound is None:
+            return
+        try:
+            if on:
+                self._intensity_sound.play(loops=-1)
+            else:
+                self._intensity_sound.stop()
+        except pygame.error:
+            pass
+
+    def _stop_intensity(self) -> None:
+        """Force the intensity layer off; track switches reset it."""
+        self._intense = False
+        if self._intensity_sound is not None:
+            try:
+                self._intensity_sound.stop()
+            except pygame.error:
+                pass
+
     def stop_music(self) -> None:
+        self._track = None
+        self._stop_intensity()
         if not self.available:
             return
         try:

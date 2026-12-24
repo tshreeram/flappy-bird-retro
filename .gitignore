@@ -5,6 +5,11 @@ __pycache__/
 
 # Runtime state
 best_score.json
+flappy_selftest.txt
+
+# PyInstaller build artifacts
+build/
+dist/
 
 # Verification trail (local by default)
 evidence/

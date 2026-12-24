@@ -159,6 +159,24 @@ def _check_overlay_line(canvas, text: str, y: int, name: str) -> None:
           f"expected={len(expected)} actual={len(actual)}")
 
 
+def _band_colours(surface, y0: int, y1: int, colour,
+                  x0: int, x1: int) -> set:
+    return {(x, y) for x in range(x0, x1) for y in range(y0, y1)
+            if surface.get_at((x, y))[:3] == colour}
+
+
+def _check_menu_row(canvas, text: str, y: int, name: str) -> None:
+    """A left-aligned leaderboard row must match the game's own font, pixel
+    for pixel; rows start at x=40 like :meth:`Game._draw_left`."""
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, text, 1, (40 + (len(text) * 6 - 1) / 2, y),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _band_whites(scratch, y - 3, y + 4)
+    actual = _band_whites(canvas, y - 3, y + 4)
+    check(name, bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+
+
 def test_pause_settings() -> None:
     print("pause settings: volume / brightness")
     import json
@@ -186,6 +204,10 @@ def test_pause_settings() -> None:
     art.draw_text(glyph, "%", 1, (C.VIRT_W / 2, 116),
                   art.TEXT_WHITE, art.TEXT_BLACK, 1)
     check("percent glyph renders", len(_band_whites(glyph, 113, 120)) > 4)
+    hash_surf = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(hash_surf, "#", 1, (C.VIRT_W / 2, 116),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("hash glyph renders", len(_band_whites(hash_surf, 113, 120)) > 4)
 
     # --- arrows tune the settings in 10% steps, clamped at both ends -------
     g._handle_key(pygame.K_LEFT)
@@ -296,7 +318,7 @@ def test_audio_assets(g: Game) -> None:
         return
     check("sound effects generated",
           set(g.audio._sfx) == {"flap", "score", "hit", "blip",
-                                "gameover", "coin"})
+                                "gameover", "coin", "powerup"})
     for name, sound in g.audio._sfx.items():
         check(f"sfx '{name}' has duration", sound.get_length() > 0.05,
               f"len={sound.get_length()}")
@@ -459,17 +481,22 @@ def test_difficulty_modes() -> None:
     check("insane preset applied",
           g.pipes.gap == d["gap0"] and g.pipes.speed == d["speed0"])
     g._handle_key(pygame.K_RIGHT)
-    check("mode wraps forward", g.mode == "chill")
+    check("insane wraps forward into daily", g.mode == C.DAILY_MODE)
+    dn = C.DIFFICULTIES["normal"]
+    check("daily rides the normal preset",
+          g.pipes.gap == dn["gap0"] and g.pipes.speed == dn["speed0"])
+    g._handle_key(pygame.K_RIGHT)
+    check("daily wraps forward to chill", g.mode == "chill")
     g._handle_key(pygame.K_LEFT)
-    check("mode wraps backward", g.mode == "insane")
+    check("chill wraps backward to daily", g.mode == C.DAILY_MODE)
 
     import json
     saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
-    check("mode persisted", saved.get("mode") == "insane")
+    check("mode persisted", saved.get("mode") == C.DAILY_MODE)
 
     g._enter_ready()
     check("first pipe uses mode gap",
-          g.pipes.pairs[0].gap == C.DIFFICULTIES["insane"]["gap0"])
+          g.pipes.pairs[0].gap == C.DIFFICULTIES["normal"]["gap0"])
 
     # The ramp rises with score and clamps at the preset bounds.
     g.pipes.set_difficulty("normal")
@@ -706,6 +733,226 @@ def test_skins() -> None:
     g.draw()  # menu renders the SKIN line without crashing
 
 
+def test_leaderboard() -> None:
+    print("leaderboard: migration / recording / rendering")
+    import datetime
+    import json
+
+    today = datetime.date.today().strftime(skins.DATE_FORMAT)
+
+    # A legacy best-only save migrates into the table when the game loads.
+    tmp = Path(tempfile.mkdtemp(prefix="flappy_lb_"))
+    C.BEST_SCORE_FILE = tmp / "best_score.json"
+    legacy = {"best": 5, "mode": "normal", "coins": 0, "owned": ["classic"],
+              "skin": "classic", "volume": 1.0, "brightness": 1.0}
+    Path(C.BEST_SCORE_FILE).write_text(json.dumps(legacy))
+    g = Game()
+    check("legacy best migrates into the table",
+          g.profile["scores"] == [{"score": 5, "date": today,
+                                   "mode": "normal"}],
+          f"scores={g.profile['scores']}")
+    check("migrated best drives g.best", g.best == 5, f"best={g.best}")
+
+    # A 9-point run beats it: rank 1, NEW, persisted with today's date.
+    start_playing(g)
+    g.score = 9
+    pair = PipePair(C.BIRD_X + 8.0, g.bird.y - 220.0)
+    g.pipes.pairs.append(pair)
+    g.update(1 / 120)
+    for _ in range(240):  # 2 simulated seconds: DYING -> GAME_OVER, panel in
+        g.update(1 / 120)
+    check("death reaches game over", g.state is State.GAME_OVER,
+          f"state={g.state}")
+    check("new best gets rank 1", g.last_rank == 1 and g.new_best,
+          f"rank={g.last_rank} new_best={g.new_best}")
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("dated entry persisted on top",
+          saved["scores"][0] == {"score": 9, "date": today, "mode": "normal"}
+          and saved["scores"][1]["score"] == 5,
+          f"scores={saved.get('scores')}")
+    check("derived best kept in sync", saved.get("best") == 9,
+          f"file={saved}")
+
+    # The scorecard highlights the new entry: RANK #1 + NEW on the panel.
+    # The panel fill equals TEXT_WHITE, so compare the black shadow pixels
+    # of the rank line (inside the panel, away from border and shading).
+    g.draw()
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, "RANK #1", 1, (22 + (7 * 6 - 1) / 2, 149),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    expected = _band_colours(scratch, 146, 154, art.TEXT_BLACK, 16, 129)
+    actual = _band_colours(g.canvas, 146, 154, art.TEXT_BLACK, 16, 129)
+    check("RANK #1 renders on the scorecard",
+          bool(expected) and actual == expected,
+          f"expected={len(expected)} actual={len(actual)}")
+    art.draw_text(scratch, "NEW", 1, (110, 149),
+                  art.TEXT_RED, art.TEXT_WHITE, 1)
+    expected_red = _band_colours(scratch, 146, 154, art.TEXT_RED, 95, 129)
+    actual_red = _band_colours(g.canvas, 146, 154, art.TEXT_RED, 95, 129)
+    check("NEW marker renders on the scorecard",
+          bool(expected_red) and actual_red == expected_red,
+          f"expected={len(expected_red)} actual={len(actual_red)}")
+
+    # The menu renders every saved row pixel-for-pixel.
+    g2 = make_game()
+    g2.profile["scores"] = [
+        {"score": 9, "date": "2026-01-02", "mode": "normal"},
+        {"score": 5, "date": "2026-01-03", "mode": "normal"},
+    ]
+    g2.time = 0.0
+    g2.draw()
+    for i, entry in enumerate(g2.profile["scores"]):
+        row = f"{i + 1:>2} {entry['score']:>3} {entry['date']}"
+        _check_menu_row(g2.canvas, row, 82 + 8 * i,
+                        f"leaderboard row {i + 1} renders")
+
+    # A run that misses the table shows no rank line, just the best score.
+    g3 = make_game()
+    g3.profile["scores"] = [
+        {"score": 50, "date": "2026-01-01", "mode": "normal"},
+        {"score": 40, "date": "2026-01-02", "mode": "normal"},
+    ]
+    g3.best = 50
+    g3.last_rank = None
+    g3.new_best = False
+    g3.score = 3
+    g3.panel_t = 1.0
+    g3.state = State.GAME_OVER
+    g3.draw()
+    best_whites = _band_colours(g3.canvas, 146, 154, art.TEXT_BLACK,
+                                16, 129)
+    scratch2 = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch2, "BEST 50", 1, (72, 149),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("missed run shows the best score instead",
+          best_whites == _band_colours(scratch2, 146, 154,
+                                       art.TEXT_BLACK, 16, 129),
+          f"actual={len(best_whites)}")
+
+
+def test_stats() -> None:
+    print("stats: counters / persistence / career view")
+    import datetime
+    import json
+
+    # Deterministic counters: a tight gap is a near miss, a wide one is not.
+    g = make_game()
+    g.pipes.rng = random.Random(7)
+    start_playing(g)
+    g.bird.vy = 0.0
+    g.pipes.pairs = [PipePair(C.BIRD_X - 1.0, g.bird.y, 30.0)]
+    g.update(1 / 120)
+    stats = g.profile["stats"]
+    check("passed pipe counted", stats["pipes"] == 1, f"stats={stats}")
+    check("tight gap counts a near miss", stats["near_misses"] == 1,
+          f"stats={stats}")
+    check("playtime accumulates", stats["playtime"] > 0, f"stats={stats}")
+
+    g.pipes.pairs = [PipePair(C.BIRD_X - 1.0, g.bird.y, 120.0)]
+    g.update(1 / 120)
+    check("second pipe counted", stats["pipes"] == 2, f"stats={stats}")
+    check("wide gap is not a near miss", stats["near_misses"] == 1,
+          f"stats={stats}")
+
+    playtime = stats["playtime"]
+    g.paused = True
+    g.update(1 / 120)
+    check("paused playtime frozen", stats["playtime"] == playtime,
+          f"playtime={stats['playtime']}")
+    g.paused = False
+
+    # Persistence round-trip through the save file.
+    g._save_profile()
+    saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
+    check("stats persisted",
+          saved["stats"]["pipes"] == 2 and saved["stats"]["near_misses"] == 1
+          and saved["stats"]["playtime"] > 0
+          and saved["stats"]["first_flight"] is None,
+          f"file={saved.get('stats')}")
+    g2 = Game()  # same temp save file still pointed at by make_game()
+    check("stats restored on load", g2.profile["stats"] == stats,
+          f"stats={g2.profile['stats']}")
+
+    # The first completed run logs once and announces itself on the menu.
+    g3 = make_game()
+    start_playing(g3)
+    g3.bird.vy = 300.0
+    g3.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g3.update(1 / 120)
+    today = datetime.date.today().strftime(skins.DATE_FORMAT)
+    check("first run records first flight",
+          g3.profile["stats"]["first_flight"] == today,
+          f"stats={g3.profile['stats']}")
+    for _ in range(240):
+        g3.update(1 / 120)
+    g3._enter_menu()
+    check("first flight announced on menu",
+          g3.skin_notice == "FIRST FLIGHT LOGGED",
+          f"notice={g3.skin_notice!r}")
+
+    g3.time += 3.0
+    g3.update(1 / 120)  # the notice expires
+    check("first flight notice expires", g3.skin_notice == "",
+          f"notice={g3.skin_notice!r}")
+    start_playing(g3)
+    g3.bird.vy = 300.0
+    g3.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R - 1.0
+    g3.update(1 / 120)
+    check("first flight date not rewritten",
+          g3.profile["stats"]["first_flight"] == today,
+          f"stats={g3.profile['stats']}")
+    g3._enter_menu()
+    check("second run does not re-announce", g3.skin_notice == "",
+          f"notice={g3.skin_notice!r}")
+
+    # Career view: S opens it, four stats render, ESC closes it.
+    g4 = make_game()
+    g4.profile["stats"] = {"pipes": 12, "playtime": 3456.0,
+                           "near_misses": 7, "first_flight": "2026-01-02"}
+    g4._handle_key(pygame.K_s)
+    check("S opens the career stats view", g4.state is State.STATS,
+          f"state={g4.state}")
+    g4.time = 0.0
+    g4.draw()
+    scratch = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(scratch, "CAREER STATS", 2, (C.VIRT_W / 2, 62),
+                  art.TEXT_WHITE, art.TEXT_BLACK, 1)
+    check("stats title renders",
+          bool(_band_whites(scratch, 55, 70))
+          and _band_whites(g4.canvas, 55, 70) == _band_whites(scratch, 55, 70),
+          f"expected={len(_band_whites(scratch, 55, 70))} "
+          f"actual={len(_band_whites(g4.canvas, 55, 70))}")
+    _check_overlay_line(g4.canvas, "PIPES PASSED 12", 100,
+                        "pipes stat renders")
+    _check_overlay_line(g4.canvas, "PLAYTIME 3456S", 116,
+                        "playtime stat renders")
+    _check_overlay_line(g4.canvas, "NEAR MISSES 7", 132,
+                        "near miss stat renders")
+    _check_overlay_line(g4.canvas, "FIRST FLIGHT 2026-01-02", 148,
+                        "first flight stat renders")
+    art.draw_text(scratch, "ESC - BACK", 1, (C.VIRT_W / 2, 170),
+                  art.TEXT_GRAY, art.TEXT_BLACK, 1)
+    check("stats back hint renders",
+          _band_colours(g4.canvas, 167, 175, art.TEXT_GRAY, 0, C.VIRT_W)
+          == _band_colours(scratch, 167, 175, art.TEXT_GRAY, 0, C.VIRT_W),
+          "")
+    g4._handle_key(pygame.K_ESCAPE)
+    check("ESC closes the career stats view", g4.state is State.MENU,
+          f"state={g4.state}")
+
+    # Discoverability: the menu hint advertises the stats key.
+    g5 = make_game()
+    g5.time = 0.0
+    g5.draw()
+    hint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
+    art.draw_text(hint, "S-STATS LR-MODE UD-SKIN", 1, (C.VIRT_W / 2, 174),
+                  art.TEXT_GRAY, art.TEXT_BLACK, 1)
+    check("menu hint advertises the stats view",
+          _band_colours(g5.canvas, 171, 179, art.TEXT_GRAY, 0, C.VIRT_W)
+          == _band_colours(hint, 171, 179, art.TEXT_GRAY, 0, C.VIRT_W),
+          "")
+
+
 def test_music_chill() -> None:
     print("music: calm mix (regression)")
     g = make_game()
@@ -787,6 +1034,8 @@ def main() -> int:
         test_juice()
         test_coin_visible()
         test_skins()
+        test_leaderboard()
+        test_stats()
         test_music_chill()
         test_bot_plays()
     finally:

@@ -1,13 +1,15 @@
 """Headless tests for skin data and profile persistence (:mod:`flappy.skins`).
 
 Covers the default profile shape, JSON load/save round-trips (including
-missing and corrupt files), palette resolution, buying and skin cycling.
-Runs standalone:
+missing and corrupt files), the dated top-10 leaderboard schema (migration,
+clamping, sorting, malformed entries), palette resolution, buying and skin
+cycling.  Runs standalone:
 
     python tests/test_skins.py
 """
 from __future__ import annotations
 
+import datetime
 import os
 import sys
 import tempfile
@@ -55,6 +57,8 @@ def test_default_profile() -> None:
           f"owned={profile['owned']}")
     check("default skin is classic", profile["skin"] == "classic",
           f"skin={profile['skin']}")
+    check("default stats zeroed", profile["stats"] == skins.default_stats(),
+          f"stats={profile['stats']}")
 
 
 def test_load_missing_file() -> None:
@@ -101,6 +105,108 @@ def test_load_repairs_bad_fields() -> None:
           f"owned={profile['owned']}")
     check("unowned skin selection falls back", profile["skin"] == "classic",
           f"skin={profile['skin']}")
+
+
+def test_scores_table() -> None:
+    print("leaderboard scores")
+    today = datetime.date.today().strftime(skins.DATE_FORMAT)
+
+    # A pre-leaderboard save carries only "best"; it migrates into the table.
+    legacy = skins.validate_profile({"best": 14, "mode": "chill"})
+    check("best-only save migrates into the table",
+          legacy["scores"] == [{"score": 14, "date": today, "mode": "chill"}],
+          f"scores={legacy['scores']}")
+
+    legacy2 = skins.validate_profile({"best": 3})
+    check("migrated entry without mode defaults to normal",
+          legacy2["scores"][0]["mode"] == "normal",
+          f"scores={legacy2['scores']}")
+
+    check("new profile starts with an empty table",
+          skins.default_profile()["scores"] == [])
+    check("save without best migrates to empty",
+          skins.validate_profile({"coins": 5})["scores"] == [])
+
+    # Malformed entries are dropped; the rest sort descending.
+    raw = {"scores": [
+        {"score": 5, "date": "2026-01-01", "mode": "normal"},
+        {"score": 9, "date": "2026-01-02", "mode": "chill"},
+        "not a dict",
+        {"score": True, "date": "2026-01-03"},
+        {"score": -2, "date": "2026-01-04"},
+        {"score": 4.5, "date": "2026-01-05"},
+        {"score": 7, "date": "not-a-date"},
+        {"score": 7, "date": "2026-13-40"},
+        {"score": 1, "date": "2026-01-06"},
+        {"score": 8, "date": "2026-01-07"},
+        {"score": 6, "date": "2026-01-08", "mode": 42},
+        {"score": 2, "date": "2026-01-09"},
+        {"score": 3, "date": "2026-01-10"},
+    ]}
+    cleaned = skins.validate_profile(raw)["scores"]
+    check("malformed entries dropped and rest sorted",
+          [e["score"] for e in cleaned] == [9, 8, 6, 5, 3, 2, 1],
+          f"scores={[e['score'] for e in cleaned]}")
+    check("malformed mode falls back to normal",
+          next(e for e in cleaned if e["score"] == 6)["mode"] == "normal",
+          f"entry={next(e for e in cleaned if e['score'] == 6)}")
+
+    # More than ten valid entries clamp to the top ten.
+    many = {"scores": [{"score": i, "date": "2026-02-01"}
+                       for i in range(12)]}
+    clamped = skins.validate_profile(many)["scores"]
+    check("table clamped to ten entries", len(clamped) == 10,
+          f"len={len(clamped)}")
+    check("clamped keeps the top scores",
+          [e["score"] for e in clamped] == list(range(11, 1, -1)),
+          f"scores={[e['score'] for e in clamped]}")
+
+    # Equal scores keep their saved order (stable sort).
+    tied = {"scores": [{"score": 5, "date": "2026-03-01"},
+                       {"score": 5, "date": "2026-03-02"}]}
+    check("ties keep saved order",
+          [e["date"] for e in skins.validate_profile(tied)["scores"]]
+          == ["2026-03-01", "2026-03-02"],
+          f"scores={skins.validate_profile(tied)['scores']}")
+
+    # Round-trip through the save file.
+    path = temp_path("scores.json")
+    profile = skins.default_profile()
+    profile["scores"] = [{"score": 4, "date": "2026-05-01", "mode": "insane"}]
+    skins.save_profile(path, profile)
+    loaded = skins.load_profile(path)
+    check("scores survive round-trip", loaded["scores"] == profile["scores"],
+          f"scores={loaded['scores']}")
+
+
+def test_stats_schema() -> None:
+    print("career stats schema")
+    check("missing stats defaults",
+          skins.validate_profile({})["stats"] == skins.default_stats(),
+          f"stats={skins.validate_profile({})['stats']}")
+
+    repaired = skins.validate_profile({"stats": {
+        "pipes": -3, "playtime": "x", "near_misses": True,
+        "first_flight": "2026-99-99"}})
+    check("malformed stats repaired to defaults",
+          repaired["stats"] == skins.default_stats(), f"stats={repaired['stats']}")
+
+    kept = skins.validate_profile({"stats": {
+        "pipes": 4, "playtime": 12.5, "near_misses": 2,
+        "first_flight": "2026-06-01"}})
+    check("valid stats kept",
+          kept["stats"] == {"pipes": 4, "playtime": 12.5, "near_misses": 2,
+                            "first_flight": "2026-06-01"},
+          f"stats={kept['stats']}")
+
+    path = temp_path("stats.json")
+    profile = skins.default_profile()
+    profile["stats"] = {"pipes": 9, "playtime": 30.5, "near_misses": 1,
+                        "first_flight": "2026-07-04"}
+    skins.save_profile(path, profile)
+    loaded = skins.load_profile(path)
+    check("stats survive round-trip", loaded["stats"] == profile["stats"],
+          f"stats={loaded['stats']}")
 
 
 def test_resolve_palette() -> None:
@@ -195,6 +301,8 @@ def main() -> int:
         test_load_corrupt_json()
         test_save_load_roundtrip()
         test_load_repairs_bad_fields()
+        test_scores_table()
+        test_stats_schema()
         test_resolve_palette()
         test_buy()
         test_cycle_skin()

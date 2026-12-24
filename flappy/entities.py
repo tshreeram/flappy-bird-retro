@@ -6,6 +6,7 @@ methods so the game loop stays a thin state machine.
 """
 from __future__ import annotations
 
+import math
 import random
 from typing import List, Tuple
 
@@ -96,17 +97,37 @@ class PipePair:
     """A top + bottom pipe pair with a randomised gap position."""
 
     def __init__(self, x: float, gap_center: float,
-                 gap: float | None = None) -> None:
+                 gap: float | None = None, oscillate: bool = False,
+                 phase: float = 0.0) -> None:
         self.x = x
         self.gap_center = gap_center
         self.gap = C.PIPE_GAP if gap is None else float(gap)
         self.scored = False
+        self.oscillating = oscillate
+        self.osc_t = 0.0
+        self.osc_phase = phase
+        self.base_center = gap_center
         self._cap_w = int(C.PIPE_W) + 2 * int(C.PIPE_CAP_OVER)
-        self._top = art.make_pipe_top(gap_center - self.gap / 2.0)
-        self._bottom = art.make_pipe_bottom(gap_center + self.gap / 2.0)
+        # Oscillating pairs get taller pre-rendered pipes so the gap can
+        # drift both ways without re-rendering: the top pipe grows by the
+        # amplitude (its cap blits above the screen edge when shortened)
+        # and the bottom pipe grows by the amplitude too (any overflow
+        # below GROUND_Y is covered by the ground drawn after the pipes).
+        extra = C.OSC_AMPLITUDE if oscillate else 0.0
+        self._top = art.make_pipe_top(gap_center - self.gap / 2.0 + extra)
+        self._bottom = art.make_pipe_bottom(gap_center + self.gap / 2.0
+                                            - extra)
 
     def update(self, dt: float, speed: float | None = None) -> None:
         self.x -= (C.PIPE_SPEED if speed is None else speed) * dt
+        if self.oscillating:
+            self.osc_t += dt
+            lo = C.PIPE_GAP_MARGIN + self.gap / 2.0
+            hi = C.GROUND_Y - C.PIPE_GAP_MARGIN - self.gap / 2.0
+            centre = (self.base_center
+                      + C.OSC_AMPLITUDE
+                      * math.sin(C.OSC_OMEGA * self.osc_t + self.osc_phase))
+            self.gap_center = min(hi, max(lo, centre))
 
     @property
     def offscreen(self) -> bool:
@@ -124,9 +145,15 @@ class PipePair:
 
     def draw(self, surface: pygame.Surface) -> None:
         bx = int(round(self.x)) - self._cap_w // 2
-        surface.blit(self._top, (bx, 0))
-        surface.blit(self._bottom,
-                     (bx, int(self.gap_center + self.gap / 2.0)))
+        gap_bottom = int(self.gap_center + self.gap / 2.0)
+        if self.oscillating:
+            # Blit the taller top pipe so its cap bottom sits on the live
+            # gap top; the surplus body clips above the screen edge.
+            gap_top = int(self.gap_center - self.gap / 2.0)
+            surface.blit(self._top, (bx, gap_top - self._top.get_height()))
+        else:
+            surface.blit(self._top, (bx, 0))
+        surface.blit(self._bottom, (bx, gap_bottom))
 
 
 class Coin:
@@ -146,6 +173,28 @@ class Coin:
         surface.blit(sprite, (int(self.x) - 4, int(self.y) - 4))
 
 
+class PowerUp:
+    """Collectible power-up floating in the middle of a pipe gap.
+
+    Spawns exclusively with coins (a pair carries one or the other, never
+    both); ``kind`` indexes :data:`constants.POWERUP_KINDS`.
+    """
+
+    def __init__(self, x: float, y: float, kind: str) -> None:
+        self.x = x
+        self.y = y
+        self.kind = kind
+        self.collected = False
+
+    def collides_with(self, cx: float, cy: float, r: float) -> bool:
+        dx = self.x - cx
+        dy = self.y - cy
+        return dx * dx + dy * dy < (r + C.COIN_R) ** 2
+
+    def draw(self, surface: pygame.Surface, sprite: pygame.Surface) -> None:
+        surface.blit(sprite, (int(self.x) - 4, int(self.y) - 4))
+
+
 class PipeManager:
     """Spawns, scrolls, scores and culls pipe pairs."""
 
@@ -153,6 +202,8 @@ class PipeManager:
         self.pairs: List[PipePair] = []
         self.coins: List[Coin] = []
         self.coins_spawned = 0
+        self.powerups: List[PowerUp] = []
+        self.powerups_spawned = 0
         self.rng = random.Random()
         self._score = 0
         self.speed = C.PIPE_SPEED      # current scroll speed, px / s
@@ -175,6 +226,8 @@ class PipeManager:
         self.pairs = []
         self.coins = []
         self.coins_spawned = 0
+        self.powerups = []
+        self.powerups_spawned = 0
         self._score = 0
         self._apply(0)
 
@@ -200,11 +253,28 @@ class PipeManager:
             coin.x -= self.speed * dt
         self.coins = [c for c in self.coins
                       if not c.collected and c.x > -C.COIN_R]
+        for pickup in self.powerups:
+            pickup.x -= self.speed * dt
+        self.powerups = [p for p in self.powerups
+                         if not p.collected and p.x > -C.COIN_R]
         if not self.pairs or self.pairs[-1].x <= self._spawn_x() - C.PIPE_SPACING:
+            oscillate = self._score >= C.OSCILLATE_SCORE
+            phase = (self.rng.uniform(0.0, 2.0 * math.pi)
+                     if oscillate else 0.0)
             pair = PipePair(self._spawn_x(), self._random_gap_center(),
-                            self.gap)
+                            self.gap, oscillate=oscillate, phase=phase)
             self.pairs.append(pair)
-            if self.rng.random() < C.COIN_CHANCE:
+            # One roll decides the pickup: power-ups are rarer than coins
+            # and a pair never carries both.  The coin band keeps its exact
+            # COIN_CHANCE rate.
+            roll = self.rng.random()
+            if roll < C.POWERUP_CHANCE:
+                kind = C.POWERUP_KINDS[
+                    int(roll / C.POWERUP_CHANCE * len(C.POWERUP_KINDS))
+                    % len(C.POWERUP_KINDS)]
+                self.powerups.append(PowerUp(pair.x, pair.gap_center, kind))
+                self.powerups_spawned += 1
+            elif roll < C.POWERUP_CHANCE + C.COIN_CHANCE:
                 self.coins.append(Coin(pair.x, pair.gap_center))
                 self.coins_spawned += 1
 
