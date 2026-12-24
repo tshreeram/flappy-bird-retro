@@ -35,7 +35,7 @@ Status updates ship with the work: each row gains its commit when it lands.
 |---|---------|--------------|--------|
 | 12 | Daily challenge | Date-seeded RNG so everyone gets the same run, shareable result code | shipped `e9f1d08` |
 | 13 | Ghost replay | Record inputs, race your best run as a ghost | shipped `62dfa36` |
-| 14 | PyInstaller exe | Shareable with non-programmers, no venv needed | open |
+| 14 | PyInstaller exe | Shareable with non-programmers, no venv needed | shipped `facc51a`; dist/FlappyBird.exe 24.5 MiB, selftest exit 0 |
 
 Also shipped outside this list, from playtest feedback: in-world coin draw
 fix, skin-menu wallet and NEED notice, music calm-down, white death flash
