@@ -146,6 +146,28 @@ class Coin:
         surface.blit(sprite, (int(self.x) - 4, int(self.y) - 4))
 
 
+class PowerUp:
+    """Collectible power-up floating in the middle of a pipe gap.
+
+    Spawns exclusively with coins (a pair carries one or the other, never
+    both); ``kind`` indexes :data:`constants.POWERUP_KINDS`.
+    """
+
+    def __init__(self, x: float, y: float, kind: str) -> None:
+        self.x = x
+        self.y = y
+        self.kind = kind
+        self.collected = False
+
+    def collides_with(self, cx: float, cy: float, r: float) -> bool:
+        dx = self.x - cx
+        dy = self.y - cy
+        return dx * dx + dy * dy < (r + C.COIN_R) ** 2
+
+    def draw(self, surface: pygame.Surface, sprite: pygame.Surface) -> None:
+        surface.blit(sprite, (int(self.x) - 4, int(self.y) - 4))
+
+
 class PipeManager:
     """Spawns, scrolls, scores and culls pipe pairs."""
 
@@ -153,6 +175,8 @@ class PipeManager:
         self.pairs: List[PipePair] = []
         self.coins: List[Coin] = []
         self.coins_spawned = 0
+        self.powerups: List[PowerUp] = []
+        self.powerups_spawned = 0
         self.rng = random.Random()
         self._score = 0
         self.speed = C.PIPE_SPEED      # current scroll speed, px / s
@@ -175,6 +199,8 @@ class PipeManager:
         self.pairs = []
         self.coins = []
         self.coins_spawned = 0
+        self.powerups = []
+        self.powerups_spawned = 0
         self._score = 0
         self._apply(0)
 
@@ -200,11 +226,25 @@ class PipeManager:
             coin.x -= self.speed * dt
         self.coins = [c for c in self.coins
                       if not c.collected and c.x > -C.COIN_R]
+        for pickup in self.powerups:
+            pickup.x -= self.speed * dt
+        self.powerups = [p for p in self.powerups
+                         if not p.collected and p.x > -C.COIN_R]
         if not self.pairs or self.pairs[-1].x <= self._spawn_x() - C.PIPE_SPACING:
             pair = PipePair(self._spawn_x(), self._random_gap_center(),
                             self.gap)
             self.pairs.append(pair)
-            if self.rng.random() < C.COIN_CHANCE:
+            # One roll decides the pickup: power-ups are rarer than coins
+            # and a pair never carries both.  The coin band keeps its exact
+            # COIN_CHANCE rate.
+            roll = self.rng.random()
+            if roll < C.POWERUP_CHANCE:
+                kind = C.POWERUP_KINDS[
+                    int(roll / C.POWERUP_CHANCE * len(C.POWERUP_KINDS))
+                    % len(C.POWERUP_KINDS)]
+                self.powerups.append(PowerUp(pair.x, pair.gap_center, kind))
+                self.powerups_spawned += 1
+            elif roll < C.POWERUP_CHANCE + C.COIN_CHANCE:
                 self.coins.append(Coin(pair.x, pair.gap_center))
                 self.coins_spawned += 1
 

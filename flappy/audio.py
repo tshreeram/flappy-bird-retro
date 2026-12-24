@@ -177,6 +177,18 @@ def _sfx_coin(rng: "np.Generator") -> "np.ndarray":
     return out
 
 
+def _sfx_powerup(rng: "np.Generator") -> "np.ndarray":
+    """Power-up pickup: brighter four-note rising run (C6 E6 G6 C7)."""
+    out = np.zeros(int(0.36 * C.SAMPLE_RATE))
+    for i, freq in enumerate((1046.5, 1318.51, 1567.98, 2093.0)):
+        n = int(0.09 * C.SAMPLE_RATE)
+        seg = _osc("pulse25", _phase(freq, 0.09)) * _pluck(n, 8.0) * 0.5
+        s = int(i * 0.07 * C.SAMPLE_RATE)
+        e = min(s + n, len(out))
+        out[s:e] += seg[: e - s]
+    return out
+
+
 def _sfx_blip(rng: "np.Generator") -> "np.ndarray":
     """Soft dry UI blip for menu switches (mode and skin cycles).
 
@@ -311,6 +323,7 @@ class AudioEngine:
                 "blip": _sfx_blip,
                 "gameover": _sfx_gameover,
                 "coin": _sfx_coin,
+                "powerup": _sfx_powerup,
             }
             for name, build in builders.items():
                 self._sfx[name] = _make_sound(build(rng))
@@ -360,6 +373,9 @@ class AudioEngine:
 
     def play_coin(self) -> None:
         self.play("coin")
+
+    def play_powerup(self) -> None:
+        self.play("powerup")
 
     def start_music(self) -> None:
         """Start the chiptune background loop (infinite, seamless)."""

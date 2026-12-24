@@ -64,6 +64,8 @@ class Game:
         self.stars = art.make_stars()
         self.moon = art.make_moon()
         self.coin_sprite = art.make_coin()
+        self.powerup_sprites = {kind: art.make_powerup(kind)
+                                for kind in C.POWERUP_KINDS}
         self._tint = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self._bright = pygame.Surface((C.VIRT_W, C.VIRT_H), pygame.SRCALPHA)
         self.skyline = art.make_skyline()
@@ -107,6 +109,8 @@ class Game:
         self.skin_notice = ""       # transient "NEED n COINS" rejection
         self.skin_notice_t = 0.0    # when the notice expires
         self.first_flight_pending = False  # announce first flight on menu
+        self.powerup: Optional[Tuple[str, float]] = None  # (kind, expiry)
+        self.invuln_until = -1.0      # grace after a shielded hit
         self._acc = 0.0             # fixed-step accumulator
 
         self._enter_menu()
@@ -156,6 +160,8 @@ class Game:
         self.last_rank = None
         self.death_timer = 0.0
         self.panel_t = 0.0
+        self.powerup = None
+        self.invuln_until = -1.0
 
     def _enter_menu(self) -> None:
         self._reset_world()
@@ -377,6 +383,9 @@ class Game:
 
     def _update_playing(self, dt: float) -> None:
         self.profile["stats"]["playtime"] += dt
+        kind = self._active_powerup()
+        if kind == "slowmo":
+            dt *= C.SLOWMO_SCALE
         self.bird.update(dt)
         self.pipes.update(dt, self.score)
         self.ground.update(dt, self.pipes.speed)
@@ -387,10 +396,12 @@ class Game:
                    if not p.scored and p.x < self.bird.x]
         gained = self.pipes.check_scored(self.bird.x)
         if gained:
-            self.score += gained
             self.audio.play_score()
             stats = self.profile["stats"]
             stats["pipes"] += gained
+            if kind == "double":
+                gained *= 2
+            self.score += gained
             for pair in scoring:
                 gap_top = pair.gap_center - pair.gap / 2.0
                 gap_bottom = pair.gap_center + pair.gap / 2.0
@@ -409,15 +420,45 @@ class Game:
                 self._save_profile()
                 self.audio.play_coin()
 
+        for pickup in self.pipes.powerups:
+            if not pickup.collected \
+                    and pickup.collides_with(*self.bird.hitbox):
+                pickup.collected = True
+                self.powerup = (pickup.kind,
+                                self.time + C.POWERUP_TIMES[pickup.kind])
+                self.particles.burst_sparkle(pickup.x, pickup.y)
+                self.audio.play_powerup()
+
         # Ground collision.
         if self.bird.y + C.BIRD_HITBOX_R >= C.GROUND_Y:
             self.bird.y = C.GROUND_Y - C.BIRD_HITBOX_R
-            self._die()
-            return
+            if self._hit_shield() or self.time < self.invuln_until:
+                self.bird.vy = C.FLAP_VELOCITY * 0.6   # bounce, stay alive
+            else:
+                self._die()
+                return
 
         # Pipe collision.
-        if self.pipes.collides_with(*self.bird.hitbox):
-            self._die()
+        if self.time >= self.invuln_until \
+                and self.pipes.collides_with(*self.bird.hitbox):
+            if not self._hit_shield():
+                self._die()
+
+    def _active_powerup(self) -> Optional[str]:
+        """Kind of the active power-up, or None; clears an expired slot."""
+        if self.powerup is not None and self.time >= self.powerup[1]:
+            self.powerup = None
+        return self.powerup[0] if self.powerup is not None else None
+
+    def _hit_shield(self) -> bool:
+        """Consume an active shield; True when the hit was absorbed."""
+        if self._active_powerup() != "shield":
+            return False
+        self.powerup = None
+        self.invuln_until = self.time + C.SHIELD_INVULN_TIME
+        self.particles.burst_sparkle(self.bird.x, self.bird.y)
+        self.audio.play_blip()
+        return True
 
     def _update_dying(self, dt: float) -> None:
         self.bird.update_dying(dt)
@@ -464,6 +505,9 @@ class Game:
             self.bird.draw(self.canvas, self.bird_frames, angle=0.0)
         elif self.state is State.STATS:
             return  # the career-stats screen is text only
+        elif self.state is State.PLAYING and self.time < self.invuln_until \
+                and int(self.time * 12) % 2 == 0:
+            return  # blink while invulnerable after a shield save
         else:
             self.bird.draw(self.canvas, self.bird_frames)
 
@@ -525,6 +569,11 @@ class Game:
         self.canvas.blit(self.coin_sprite, (C.VIRT_W - 30, 6))
         art.draw_text(self.canvas, str(self.profile["coins"]), 1,
                       (C.VIRT_W - 12, 10), art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        if self.state is State.PLAYING and self.powerup is not None:
+            kind, expiry = self.powerup
+            remaining = max(0.0, expiry - self.time)
+            art.draw_text(self.canvas, f"{kind.upper()} {remaining:.0f}S", 1,
+                          (C.VIRT_W / 2, 38), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
     def _draw_game_over(self) -> None:
         offset = int((1.0 - _ease_out_cubic(self.panel_t)) * -160)
@@ -626,6 +675,9 @@ class Game:
             for coin in self.pipes.coins:
                 if not coin.collected:
                     coin.draw(c, self.coin_sprite)
+            for pickup in self.pipes.powerups:
+                if not pickup.collected:
+                    pickup.draw(c, self.powerup_sprites[pickup.kind])
 
         self.ground.draw(c, self.ground_tile)
         self._draw_bird()

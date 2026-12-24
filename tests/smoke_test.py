@@ -318,7 +318,7 @@ def test_audio_assets(g: Game) -> None:
         return
     check("sound effects generated",
           set(g.audio._sfx) == {"flap", "score", "hit", "blip",
-                                "gameover", "coin"})
+                                "gameover", "coin", "powerup"})
     for name, sound in g.audio._sfx.items():
         check(f"sfx '{name}' has duration", sound.get_length() > 0.05,
               f"len={sound.get_length()}")

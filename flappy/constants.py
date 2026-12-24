@@ -110,6 +110,16 @@ CLOUD_SPEED_FACTOR = 0.15     # cloud drift factor
 # ----------------------------------------------------------------- gamepad --
 AXIS_DEADZONE = 0.3          # stick travel ignored near centre (-1.0..1.0)
 
+# -------------------------------------------------------------- power-ups --
+# A rare pickup can spawn in a pipe gap instead of a coin (one rng roll per
+# spawn decides both).  One power-up is active at a time; picking up another
+# replaces the current one.
+POWERUP_CHANCE = 0.06          # probability a spawned pipe pair carries one
+POWERUP_KINDS = ("shield", "slowmo", "double")
+POWERUP_TIMES = {"shield": 10.0, "slowmo": 5.0, "double": 5.0}
+SLOWMO_SCALE = 0.5             # world time scale while slow-mo is active
+SHIELD_INVULN_TIME = 1.0       # grace period after a shielded hit
+
 # ------------------------------------------------------------------- audio --
 SAMPLE_RATE = 22050
 MASTER_VOLUME = 0.7

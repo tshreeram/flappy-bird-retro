@@ -61,6 +61,7 @@ CLOUD = (241, 242, 243)
 COIN = (255, 204, 41)
 COIN_RIM = (160, 110, 10)
 COIN_SHINE = (255, 244, 180)
+POWERUP_SHIELD = (140, 200, 255)
 
 MEDAL_COLORS: Dict[str, Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = {
     "bronze": ((205, 127, 50), (140, 82, 30)),
@@ -176,6 +177,21 @@ def make_coin() -> pygame.Surface:
     pygame.draw.circle(surf, COIN, (4, 4), 3)
     surf.set_at((3, 3), COIN_SHINE)
     surf.set_at((3, 2), COIN_SHINE)
+    return surf
+
+
+def make_powerup(kind: str) -> pygame.Surface:
+    """Small pixel-art pickup icon for one power-up kind (transparent)."""
+    surf = pygame.Surface((8, 8), pygame.SRCALPHA)
+    if kind == "shield":
+        pygame.draw.circle(surf, POWERUP_SHIELD, (4, 4), 3)
+        surf.set_at((3, 3), WHITE)               # shine
+    elif kind == "slowmo":
+        pygame.draw.circle(surf, WHITE, (4, 4), 3, 1)       # clock face
+        pygame.draw.line(surf, PUPIL, (4, 4), (4, 2), 1)    # minute hand
+        pygame.draw.line(surf, PUPIL, (4, 4), (6, 4), 1)    # hour hand
+    else:  # double
+        surf.blit(render_text("2", 1, TEXT_RED, None), (2, 1))
     return surf
 
 
