@@ -77,9 +77,11 @@ DIFFICULTIES = {
     "insane": {"speed0": 92.0, "speed_max": 150.0, "gap0": 46.0,
                "gap_min": 34.0, "speed_ramp": 1.8, "gap_ramp": 0.7},
 }
-DIFFICULTY_ORDER = ("chill", "normal", "insane")
+DAILY_MODE = "daily"         # fourth mode: date-seeded run on the normal preset
+DIFFICULTY_ORDER = ("chill", "normal", "insane", DAILY_MODE)
 DEFAULT_DIFFICULTY = "normal"
-MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE"}
+MODE_LABELS = {"chill": "CHILL", "normal": "NORMAL", "insane": "INSANE",
+               "daily": "DAILY"}
 
 # --------------------------------------------------------------- day/night --
 # The sky advances through DAY_NIGHT_PHASES every DAY_NIGHT_PERIOD points.

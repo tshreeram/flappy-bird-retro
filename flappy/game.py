@@ -21,6 +21,7 @@ import pygame
 
 from . import art
 from . import constants as C
+from . import daily
 from . import skins
 from .audio import AudioEngine
 from .daynight import SkyCycle, pick_start_phase
@@ -124,7 +125,7 @@ class Game:
         except (OSError, ValueError, json.JSONDecodeError):
             data = {}
         mode = data.get("mode", C.DEFAULT_DIFFICULTY)
-        if mode not in C.DIFFICULTIES:
+        if mode not in C.DIFFICULTY_ORDER:
             mode = C.DEFAULT_DIFFICULTY
         profile = skins.validate_profile(data)
         scores = profile["scores"]
@@ -150,6 +151,9 @@ class Game:
     def _reset_world(self) -> None:
         self.bird = Bird()
         self.pipes.reset()
+        if self.mode == C.DAILY_MODE:
+            # Everyone who plays today faces the same run.
+            self.pipes.rng = daily.seed_rng(daily.today())
         self.ground = Ground()
         self.sky_cycle = SkyCycle(pick_start_phase(self.pipes.rng))
         self.hit_stop = 0.0
@@ -567,6 +571,11 @@ class Game:
     def _draw_ready(self) -> None:
         art.draw_text(self.canvas, "GET READY", 1, (C.VIRT_W / 2, 56),
                       art.TEXT_WHITE, art.TEXT_BLACK, 1)
+        if self.mode == C.DAILY_MODE:
+            art.draw_text(self.canvas,
+                          f"TODAY {daily.today():%Y-%m-%d}", 1,
+                          (C.VIRT_W / 2, 70), art.TEXT_GRAY,
+                          art.TEXT_BLACK, 1)
         art.draw_text(self.canvas, "SPACE / CLICK TO FLAP!", 1,
                       (C.VIRT_W / 2, 160), art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
@@ -622,6 +631,13 @@ class Game:
                 art.draw_text(self.canvas, "NEW", 1,
                               (panel.right - 20, panel.bottom - 14),
                               art.TEXT_RED, art.TEXT_WHITE, 1)
+
+        if self.mode == C.DAILY_MODE:
+            # The shareable result code lives inside the scorecard.
+            art.draw_text(self.canvas,
+                          daily.result_code(self.score, daily.today()), 1,
+                          (panel.centerx, panel.top + 54),
+                          art.TEXT_WHITE, art.TEXT_BLACK, 1)
 
         if self.panel_t >= 1.0:
             art.draw_text(self.canvas, "SPACE - PLAY AGAIN", 1,

@@ -481,17 +481,22 @@ def test_difficulty_modes() -> None:
     check("insane preset applied",
           g.pipes.gap == d["gap0"] and g.pipes.speed == d["speed0"])
     g._handle_key(pygame.K_RIGHT)
-    check("mode wraps forward", g.mode == "chill")
+    check("insane wraps forward into daily", g.mode == C.DAILY_MODE)
+    dn = C.DIFFICULTIES["normal"]
+    check("daily rides the normal preset",
+          g.pipes.gap == dn["gap0"] and g.pipes.speed == dn["speed0"])
+    g._handle_key(pygame.K_RIGHT)
+    check("daily wraps forward to chill", g.mode == "chill")
     g._handle_key(pygame.K_LEFT)
-    check("mode wraps backward", g.mode == "insane")
+    check("chill wraps backward to daily", g.mode == C.DAILY_MODE)
 
     import json
     saved = json.loads(Path(C.BEST_SCORE_FILE).read_text())
-    check("mode persisted", saved.get("mode") == "insane")
+    check("mode persisted", saved.get("mode") == C.DAILY_MODE)
 
     g._enter_ready()
     check("first pipe uses mode gap",
-          g.pipes.pairs[0].gap == C.DIFFICULTIES["insane"]["gap0"])
+          g.pipes.pairs[0].gap == C.DIFFICULTIES["normal"]["gap0"])
 
     # The ramp rises with score and clamps at the preset bounds.
     g.pipes.set_difficulty("normal")
