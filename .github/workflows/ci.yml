@@ -17,15 +17,12 @@ jobs:
           python-version: "3.13"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Smoke suite
-        run: python tests/smoke_test.py
-      - name: Juice suite
-        run: python tests/test_juice.py
-      - name: Skins suite
-        run: python tests/test_skins.py
-      - name: Gamepad suite
-        run: python tests/test_gamepad.py
-      - name: Power-ups suite
-        run: python tests/test_powerups.py
-      - name: Pipe motion suite
-        run: python tests/test_oscillate.py
+      - name: Test suites
+        run: |
+          failed=0
+          for t in tests/*.py; do
+            echo "::group::$t"
+            python "$t" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
